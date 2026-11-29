@@ -47,8 +47,8 @@ class SelfPlayDataset(Dataset):
         Each item may be (s, π, z) from v0.2 or (s, π, z, w) from v0.3.
         Missing weights default to 1.0.
 
-        Run #3: only INPUT_PLANES (20) board tensors are accepted. Stale Run #2
-        13-channel rows are skipped so a leftover replay file cannot crash training
+        v4.1: only INPUT_PLANES (13) board tensors are accepted. Stale 20-plane
+        rows are skipped so a leftover replay file cannot crash training
         mid-batch with a silent shape mismatch.
         """
         pt_files = sorted(glob.glob(os.path.join(data_dir, "*.pt")), key=os.path.getmtime)
@@ -163,21 +163,17 @@ def train(
 
     if checkpoint is not None:
         print(f"Restoring iteration {checkpoint['iteration']} training state...")
-        padded = load_training_state(model, optimizer, scheduler, checkpoint)
-        if padded:
-            print(
-                f"Warm-started model to {INPUT_PLANES} input planes; "
-                "optimizer/scheduler reset."
-            )
+        load_training_state(model, optimizer, scheduler, checkpoint)
+        print(f"Loaded checkpoint with exact {INPUT_PLANES}-plane match.")
     elif model_path and os.path.exists(model_path):
         print(f"Found existing weights. Loading from {model_path}...")
         raw = torch.load(model_path, map_location=device, weights_only=True)
         state = raw["model_state"] if isinstance(raw, dict) and "model_state" in raw else raw
-        padded = load_model_weights(model, state)
-        if padded:
-            print(f"Warm-started weights to {INPUT_PLANES} input planes.")
+        load_model_weights(model, state)
+        print(f"Loaded weights with exact {INPUT_PLANES}-plane match.")
     else:
-        print("Starting with fresh randomly initialized weights (8 blocks / 20 planes).")
+        print(f"Starting with fresh randomly initialized weights (8 blocks / {INPUT_PLANES} planes).")
+
     
     # 3. Loss functions
     # Per-sample losses so LATE / surprise weights can scale each row.

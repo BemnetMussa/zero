@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tabula / Zero Kaggle launcher — Run #4 gated curriculum.
-# Warm-start from Run #2 weights. Bidirectional mate-exam gate.
+# Tabula / Zero Kaggle launcher — v4.1 gated curriculum (13-plane eyes).
+# Warm-start from Run #2 weights (weights_iter_1465.pt). Bidirectional mate-exam gate.
 # Default: ~4.5 h canary. Overnight only if the exam holds.
 set -euo pipefail
 
@@ -19,10 +19,26 @@ ZERO_GAMES="${ZERO_GAMES:-8}"
 KAGGLE_INPUT="${KAGGLE_INPUT:-/kaggle/input}"
 # Explicit overrides (either name works).
 ZERO_RESUME_FROM="${ZERO_RESUME_FROM:-${ZERO_SEED_WEIGHTS:-}}"
+# Preferred Run #2 end weights (v4.1 — do not auto-pick a later 20-plane canary).
+ZERO_PREFERRED_SEED="${ZERO_PREFERRED_SEED:-weights_iter_1465.pt}"
 # Gate thresholds (mates out of 20).
 ZERO_CURRICULUM_UNLOCK_UP="${ZERO_CURRICULUM_UNLOCK_UP:-16}"
 ZERO_CURRICULUM_DROP_DOWN="${ZERO_CURRICULUM_DROP_DOWN:-12}"
 ZERO_CURRICULUM_UNLOCK_STREAK="${ZERO_CURRICULUM_UNLOCK_STREAK:-2}"
+
+pick_named_checkpoint() {
+  # Print the first path under $1 whose basename equals $2.
+  local root="$1"
+  local name="$2"
+  local f
+  while IFS= read -r -d '' f; do
+    if [[ "$(basename "$f")" == "${name}" ]]; then
+      echo "$f"
+      return 0
+    fi
+  done < <(find "$root" -type f -name "${name}" -print0 2>/dev/null)
+  return 1
+}
 
 pick_newest_iter_checkpoint() {
   # Print the weights_iter_XXXX.pt with the highest iteration number under $1.
@@ -55,14 +71,22 @@ resolve_seed() {
     return 1
   fi
 
-  # 2) Highest weights_iter_XXXX.pt under /kaggle/input (prefer numbered over latest_)
+  # 2) Prefer weights_iter_1465.pt (Run #2) so a mounted 20-plane canary
+  #    (e.g. iter 1535) cannot win on "highest iteration."
+  local preferred=""
+  if preferred="$(pick_named_checkpoint "${KAGGLE_INPUT}" "${ZERO_PREFERRED_SEED}")"; then
+    echo "${preferred}"
+    return 0
+  fi
+
+  # 3) Highest weights_iter_XXXX.pt under /kaggle/input (prefer numbered over latest_)
   local best=""
   if best="$(pick_newest_iter_checkpoint "${KAGGLE_INPUT}")"; then
     echo "$best"
     return 0
   fi
 
-  # 3) Fall back to latest_weights.pt (newest mtime if many)
+  # 4) Fall back to latest_weights.pt (newest mtime if many)
   mapfile -t latests < <(find "${KAGGLE_INPUT}" -type f -name 'latest_weights.pt' 2>/dev/null | sort)
   if [[ ${#latests[@]} -eq 1 ]]; then
     echo "${latests[0]}"
@@ -86,7 +110,7 @@ else
   RESUME_PATH=""
 fi
 
-echo "=== Tabula Run #4 launcher (gated curriculum) ==="
+echo "=== Tabula v4.1 launcher (gated curriculum, 13-plane eyes) ==="
 echo "REPO_ROOT=${REPO_ROOT}"
 echo "PYTHONPATH=${PYTHONPATH}"
 echo "PYTHON_BIN=${PYTHON_BIN}"
@@ -95,6 +119,7 @@ echo "ZERO_SIMULATIONS=${ZERO_SIMULATIONS}"
 echo "ZERO_GAMES=${ZERO_GAMES}"
 echo "ZERO_TIME_LIMIT_HOURS=${ZERO_TIME_LIMIT_HOURS}"
 echo "TABULA_REPETITION_PENALTY=${TABULA_REPETITION_PENALTY}"
+echo "ZERO_PREFERRED_SEED=${ZERO_PREFERRED_SEED}"
 echo "ZERO_RESUME_FROM=${RESUME_PATH:-<none>}"
 echo "GATE unlock>=${ZERO_CURRICULUM_UNLOCK_UP}/20 x${ZERO_CURRICULUM_UNLOCK_STREAK} | drop<=${ZERO_CURRICULUM_DROP_DOWN}/20"
 
@@ -105,9 +130,9 @@ if compgen -G "${ZERO_OUTPUT_DIR}/weights_iter_*.pt" > /dev/null; then
   HAS_LOCAL_CKPT=1
 fi
 
-# Wipe replay only on a true Run #4 cold start (no local checkpoints yet).
+# Wipe replay only on a true v4.1 cold start (no local checkpoints yet).
 if [[ "${HAS_LOCAL_CKPT}" -eq 0 ]]; then
-  echo "Cold start: wiping replay/ for a clean Run #4 buffer."
+  echo "Cold start: wiping replay/ for a clean v4.1 buffer."
   rm -rf "${ZERO_OUTPUT_DIR}/replay"
 fi
 mkdir -p "${ZERO_OUTPUT_DIR}/replay"
@@ -115,13 +140,13 @@ mkdir -p "${ZERO_OUTPUT_DIR}/replay"
 if [[ "${HAS_LOCAL_CKPT}" -eq 0 ]]; then
   if [[ -z "${RESUME_PATH}" || ! -e "${RESUME_PATH}" ]]; then
     echo "Seed checkpoint not found under ${KAGGLE_INPUT}." >&2
-    echo "Mount the Run #2 output or set ZERO_RESUME_FROM / ZERO_SEED_WEIGHTS." >&2
-    echo "Do NOT seed from the Run #3 canary (mate skill already wiped)." >&2
+    echo "Mount the Run #2 output (${ZERO_PREFERRED_SEED}) or set ZERO_RESUME_FROM / ZERO_SEED_WEIGHTS." >&2
+    echo "Do NOT seed from the Run #3 or Run #4 canary (20-plane / wiped mate skill)." >&2
     exit 2
   fi
   echo "Seeding from: ${RESUME_PATH}"
 else
-  echo "Resuming local Run #4 checkpoints in ${ZERO_OUTPUT_DIR} (seed ignored by pipeline)."
+  echo "Resuming local v4.1 checkpoints in ${ZERO_OUTPUT_DIR} (seed ignored by pipeline)."
 fi
 
 RESUME_ARGS=()

@@ -30,7 +30,7 @@ class ResBlock(nn.Module):
 class TabulaNet(nn.Module):
     """
     AlphaZero dual-head network for Zero.
-    Input: (Batch Size, INPUT_PLANES, 8, 8) board + rule-state tensor.
+    Input: (Batch Size, INPUT_PLANES, 8, 8) board tensor (v4.1: 13 planes).
     Outputs:
         - Policy: logits over the 4672-move action space.
         - Value: scalar in [-1, 1] for the side to move.

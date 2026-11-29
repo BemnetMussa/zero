@@ -1,55 +1,68 @@
 # Zero
 
-Chess from the rules alone.
+**Chess from the rules alone.**
 
-No human games. No opening book. The engine plays itself, keeps a generation only if it beats the last one, and starts from nothing.
+No human games. No opening book. No tablebase inside training. Zero plays itself, keeps what wins, and discards what does not. Each generation has to earn the next.
 
 ```
-self-play  →  train  →  exam  →  keep or throw away
-     ↑                              │
-     └────────── next generation ───┘
+rules  →  self-play  →  train  →  exam  →  next generation
 ```
 
-Built on one laptop GPU. The bet is that a better practice rule can do more with that than copying AlphaZero’s grind.
+Chess is the test bed. The project is a learning system that starts without external gameplay data and still improves — because if that works here, the same idea can apply to other deterministic board games the rules can describe.
 
-## Why “Zero”
+Built by [Bemnet Mussa](https://github.com/BemnetMussa). One laptop GPU, Kaggle when a longer cook is needed. The advantage we are building is the learning rule, not a larger cluster.
 
-It starts from zero: zero human games, zero books, zero tablebases, zero extra compute.
+> Formerly **Tabula**. Python imports remain `tabula`. The project and repository are **Zero**.
 
-Training touches only the bare rules: reset, legal moves, play a move, is it over, who won. No solver, tablebase, or opening book enters the loop, so the same pipeline could learn another deterministic board game unchanged. Syzygy is allowed only in offline exams that measure strength afterwards (Zero policies, Policy 1).
+---
 
-There are three ways to build an AI: a dataset, an algorithm, and computation. Human games we throw away on purpose. A cluster we don’t have. What’s left is the learning rule itself.
+## What we are trying to accomplish
+
+Strong game AIs usually lean on human data, massive compute, or both. Zero asks a different question: how far can self-play go when those crutches are removed on purpose?
+
+| Common shortcut | Zero’s constraint | What that forces |
+| --- | --- | --- |
+| Human games and books | None in training | Play must emerge from outcomes |
+| Large dedicated clusters | Not assumed | Every game has to teach |
+| Tablebases / oracles in the loop | Offline exams only | Labels stay rules-honest |
+
+**Accuracy over speed.** We do not trade an honest label for a faster night.
+
+Concrete goals:
+
+1. **Boot from rules alone** — train on reset, legal moves, step, terminal, outcome; nothing that only exists for chess  
+2. **Practice with intent** — master endings first, then bridge into fuller boards, without wiping skills already earned  
+3. **Prove progress** — fixed exams (mate conversion, tactics); if the numbers do not move, the cook did not earn a keep  
+
+If that holds, Zero is not only a chess experiment. It is evidence that deliberate self-play can substitute for the dataset people assume you need.
+
+---
 
 ## How it learns
 
-Same loop as [AlphaZero](https://arxiv.org/abs/1712.01815). A residual net looks at the board and guesses two things: which move looks good (**policy**), and who is winning (**value**). [MCTS](https://en.wikipedia.org/wiki/Monte_Carlo_tree_search) thinks with those guesses, then the net trains on the games.
+Same structure as [AlphaZero](https://arxiv.org/abs/1712.01815): a residual network estimates **policy** (moves) and **value** (who is winning); [MCTS](https://en.wikipedia.org/wiki/Monte_Carlo_tree_search) searches with those estimates; the network trains on the games it produced.
 
-On a laptop that loop wastes nights if every game is the same comfortable draw. So v0.3 borrows from [KataGo](https://arxiv.org/abs/1902.10565) (search deep on some turns, throw away bad noise) and [LATE](https://doi.org/10.3233/FAIA230279) (care more about the end of a game). Its curriculum now starts from verified mate-in-1, mate-in-2, and cornered-king K+Q/K+R positions. Those short games use full noisy search but execute the most-visited move, producing decisive labels without teaching repetition loops.
+Ideas we use carefully, one change at a time when we can:
 
-Normal games sample from root visits with `τ=1` for the first 30 plies, including fast-search turns, then become greedy. Full-search roots mix Dirichlet noise (`α=0.3`, `ε=0.25`). Training adds a `0.01` entropy bonus to the policy objective.
+- [KataGo](https://arxiv.org/abs/1902.10565) — better use of search budget  
+- [LATE](https://doi.org/10.3233/FAIA230279) — weight late positions more  
+- Curriculum with a gate — unlock harder boards only when the mate exam holds  
 
-Games end only by the rules or the 200-ply safety cap. Mate is worth `±0.99^N`. Stalemate, insufficient material, the 50-move rule, and the cap are `0`. Repetition is not a free draw: the side that started the loop (the side to move in the repeated position) gets `TABULA_REPETITION_PENALTY` (default `-0.20`) and the other side the opposite. Inside the search tree, any return to an earlier position is scored the same way, so search stops spending visits on loops.
+Mate is ±1. Stalemate, insufficient material, the 50-move rule, and a 200-ply cap are draws at 0. Threefold repetition is not a free draw: the side that started the loop pays `TABULA_REPETITION_PENALTY` (default −0.20). Search applies the same idea to twofold returns so it stops farming loops. No human piece values. No hand-written “never hang a queen” rules.
 
-The Python package is still named `tabula`. That is the old name. Imports stay that way on purpose.
+---
 
-## Where it is
+## Current status
 
-**v0.3** — the loop runs. The exam is honest. It still cannot reliably checkmate.
+The training loop is solid. On a fixed 20-board K+Q / K+R vs K exam, a rules-only cook reached **18 / 20** with no oracle writing labels. Opening into a full fight without collapsing into early threefold is the active problem.
 
-| What | Status |
-| --- | --- |
-| Self-play, train, gate | Working |
-| White / Black balance | Fixed in v0.2 |
-| Game speed | ~10 seconds (was ~3 minutes) |
-| Tactics on 50 fixed boards | Search 6 / 50 |
-| Mate with K+Q or K+R vs K | 1 / 20 on the current net |
-| Normal self-play | Almost all early draws |
+**v4.1** (current code): 13-plane board encoding matched to the weights that can mate, plus a bidirectional curriculum gate (stay on easy boards until the exam holds; drop a tier if it collapses). Exact channel match on warm-start — no zero-padding blank planes onto a trained network. Short canary before overnight.
 
-This is not a chess.com rating and it does not beat Stockfish. It is a student that can play itself and still has to learn how games end.
+This is research software, not a published rating and not a Stockfish challenger. Progress is measured by exams and by cleaner self-play, not by slogans.
 
-## Play it
+---
 
-Python 3.11+, a virtualenv, and a GPU if you want to train. Weights are not in git (about 39 MB). Without them, play uses a random net.
+## Play
 
 ```bash
 python3 -m venv .venv
@@ -57,9 +70,14 @@ python3 -m venv .venv
 PYTHONPATH=src .venv/bin/python -m tabula.play
 ```
 
-You are White. Type `e2e4` or `e4`. Quit with `q`.
+You are White. Type `e2e4` or `e4`. Quit with `q`.  
+Trained weights are not stored in git (~40 MB). Without a checkpoint, play uses a randomly initialized network.
 
-## Train it
+---
+
+## Train
+
+**Local**
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m tabula.pipeline \
@@ -68,102 +86,74 @@ PYTHONPATH=src .venv/bin/python -m tabula.pipeline \
   --time-limit-hours 7.5
 ```
 
-No tablebase is needed or read during training.
-
-For a Kaggle session (Run #4 gated curriculum):
+**Kaggle (v4.1 gated curriculum)**
 
 ```bash
 bash scripts/kaggle_overnight.sh
 ```
 
-Defaults: **4.5 h** canary, `/kaggle/working/checkpoints`, 128 simulations,
-`TABULA_REPETITION_PENALTY=-0.20`, curriculum gate on (unlock ≥16/20 twice,
-drop ≤12/20), warm-start from **Run #2** weights under `/kaggle/input`
-(or `ZERO_RESUME_FROM`). Do **not** seed from the Run #3 canary.
-
-Override with `ZERO_TIME_LIMIT_HOURS`, `ZERO_OUTPUT_DIR`, `ZERO_SIMULATIONS`,
-`TABULA_REPETITION_PENALTY`, `ZERO_RESUME_FROM`, `ZERO_CURRICULUM_UNLOCK_UP`,
-`ZERO_CURRICULUM_DROP_DOWN`, `ZERO_CURRICULUM_UNLOCK_STREAK`. Checkpoints
-already in the output directory win over the seed, so re-running after a
-restart continues from the newest complete checkpoint. Overnight only if the
-mate exam holds after the canary.
-
-Useful flags:
+Defaults: ~4.5 h canary, 128 simulations, repetition penalty −0.20, curriculum gate on. Prefers Run #2 seed `weights_iter_1465.pt` under `/kaggle/input`, or set `ZERO_RESUME_FROM`. Do not seed from a wiped canary. Overnight only if the mate exam holds after the canary.
 
 | Flag | Meaning |
 | --- | --- |
-| `--iterations 200` | Run at most this many loops |
-| `--games 5` | Self-play games per loop (every other one starts from a practice board) |
-| `--simulations 80` | Full-search MCTS visits per move |
-| `--arena-games 0` | Skip the match (faster cook) |
-| `--mate-exam-every 50` | Re-test K+Q / K+R vs K every 50 loops |
-| `--output-dir PATH` | Store checkpoints, replay, and metrics under this directory |
-| `--resume-from PATH` | Seed from a checkpoint file or run directory when the output directory has none |
-| `--time-limit-hours 7.5` | Stop cleanly before the next iteration would exceed the budget |
-| `--keep-checkpoints 3` | Keep only the newest full model/optimizer bundles |
-| `--keep-replay-files 10` | Keep only the active replay window |
-| `--snapshot-every 25` | Save lightweight model-only historical weights |
-| `--min-free-gb 2` | Prune or stop cleanly below this free-space floor |
+| `--games 8` | Self-play games per loop |
+| `--simulations 128` | MCTS visits per move |
+| `--mate-exam-every 50` | Fixed K+Q / K+R exam |
+| `--curriculum-gate` | Unlock harder boards only when ready |
+| `--time-limit-hours 4.5` | Clean stop before the time budget |
+| `--resume-from PATH` | Warm-start when the output directory is empty |
 
-A thermal guard pauses the laptop if the GPU gets too hot.
+Environment: `ZERO_TIME_LIMIT_HOURS`, `ZERO_OUTPUT_DIR`, `ZERO_SIMULATIONS`, `TABULA_REPETITION_PENALTY`, `ZERO_RESUME_FROM`, `ZERO_PREFERRED_SEED`, and the curriculum unlock / drop thresholds.
 
-Each completed iteration atomically writes:
+No tablebase is read during training. A thermal guard pauses the laptop if the GPU overheats.
 
-```text
-checkpoints/
-  weights_iter_0023.pt
-  weights_iter_0024.pt
-  weights_iter_0025.pt
-  latest_weights.pt
-  champion_weights.pt
-  metrics.jsonl
-  replay/                 # newest 10 files only
-  snapshots/
-    model_iter_0025.pt
-```
+---
 
-The versioned checkpoint contains the model, optimizer, scheduler, iteration,
-and metadata. Only the newest three are retained. Model-only snapshots remain
-small enough for historical tracking. Startup and every iteration enforce a
-2 GiB free-space floor; a timeout, low disk, or failed iteration leaves the
-previous complete checkpoint untouched.
-
-## Measure it
+## Measure
 
 ```bash
-# 50 tactics: mate in 1, hanging pieces, forks, endgames
-PYTHONPATH=src .venv/bin/python -m tabula.evaluate.benchmark --model models/tabula_v0.2_latest.pth
+# 50-position tactics benchmark
+PYTHONPATH=src .venv/bin/python -m tabula.evaluate.benchmark \
+  --model path/to/weights.pt
 
-# Can it finish K+Q vs K and K+R vs K? Same 20 boards every time.
-PYTHONPATH=src .venv/bin/python -m tabula.evaluate.mate_exam --model models/tabula_v0.2_latest.pth
-
-# Offline only: also report each board's perfect-play DTZ next to the model's plies.
+# Fixed 20-board mate exam
 PYTHONPATH=src .venv/bin/python -m tabula.evaluate.mate_exam \
-  --model models/tabula_v0.2_latest.pth --syzygy syzygy/345
+  --model path/to/weights.pt
+
+# Offline only: perfect-play DTZ beside the model’s plies
+PYTHONPATH=src .venv/bin/python -m tabula.evaluate.mate_exam \
+  --model path/to/weights.pt --syzygy path/to/syzygy
 ```
 
-The tables only score the exam afterwards; they never choose a move or write a label.
+Syzygy is for scoring reports after the fact. It never chooses moves or writes training labels.
 
-## Layout
+---
+
+## Repository layout
 
 ```
 src/tabula/
-  game/        rules, board encoding, how a game is scored
-  model/       8-block ResNet, policy head, value head
-  mcts/        search, forced visits, pruning
-  selfplay/    games against itself, including practice boards
-  train/       joint policy + value loss
-  evaluate/    arena, 50-position test, mate exam, offline Syzygy oracle
+  game/        rules, board encoding, scoring
+  model/       ResNet — policy and value heads
+  mcts/        search
+  selfplay/    self-play, curriculum, gate
+  train/       joint policy and value loss
+  evaluate/    arena, benchmark, mate exam
   hardware/    thermal guard
-tests/         checks for the rules and the practice boards
+scripts/       Kaggle launcher
+tests/         unit tests
 ```
 
-## Papers
+---
 
-- Silver et al., 2017 — [Mastering Chess and Shogi by Self-Play](https://arxiv.org/abs/1712.01815)
-- Wu, 2019 — [Accelerating Self-Play Learning in Go](https://arxiv.org/abs/1902.10565) (KataGo)
-- Björnsson et al., 2023 — [Expediting Self-Play Learning in AlphaZero-Style Agents](https://doi.org/10.3233/FAIA230279) (LATE)
+## References
+
+- Silver et al., 2017 — [Mastering Chess and Shogi by Self-Play](https://arxiv.org/abs/1712.01815)  
+- Wu, 2019 — [Accelerating Self-Play Learning in Go](https://arxiv.org/abs/1902.10565)  
+- Björnsson et al., 2023 — [Expediting Self-Play Learning in AlphaZero-Style Agents](https://doi.org/10.3233/FAIA230279)  
+
+---
 
 ## License
 
-Personal research project. Ask before you reuse it in something of your own.
+Personal research by [Bemnet Mussa](https://github.com/BemnetMussa). Ask before reusing it in your own work.

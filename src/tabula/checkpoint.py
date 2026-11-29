@@ -1,4 +1,8 @@
-"""Warm-start helpers when the board tensor grows (13 → 20 planes)."""
+"""Load model weights with an exact input-channel match (v4.1).
+
+Zero-padding 13 → 20 planes is not allowed. A Run #2 checkpoint must load into
+a 13-plane net; a 20-plane checkpoint must not silently become a 13-plane player.
+"""
 
 from __future__ import annotations
 
@@ -15,42 +19,27 @@ START_CONV_KEY = "start_block.0.weight"
 def adapt_model_state_dict(
     model: nn.Module,
     state: dict[str, Any],
-) -> tuple[dict[str, Any], bool]:
-    """Copy pretrained conv1 channels and zero-pad new planes when shapes grow.
+) -> dict[str, Any]:
+    """Return the state dict after verifying the first-conv channel count matches.
 
-    Returns (adapted_state, padded) where padded is True if input channels grew.
+    Raises ValueError when input channels disagree (including old 20-plane files).
     """
     adapted = {k: v for k, v in state.items()}
     if START_CONV_KEY not in adapted or START_CONV_KEY not in model.state_dict():
-        return adapted, False
+        return adapted
 
     old_weight = adapted[START_CONV_KEY]
     new_weight = model.state_dict()[START_CONV_KEY]
 
     if old_weight.shape == new_weight.shape:
-        return adapted, False
+        return adapted
 
-    if (
-        old_weight.ndim != 4
-        or new_weight.ndim != 4
-        or old_weight.shape[0] != new_weight.shape[0]
-        or old_weight.shape[2:] != new_weight.shape[2:]
-    ):
-        raise ValueError(
-            f"Cannot warm-start conv weights: old {tuple(old_weight.shape)} "
-            f"vs new {tuple(new_weight.shape)}"
-        )
-
-    old_in = int(old_weight.shape[1])
-    new_in = int(new_weight.shape[1])
-    if old_in > new_in:
-        raise ValueError(f"Cannot shrink input planes from {old_in} to {new_in}")
-
-    padded = new_weight.detach().clone()
-    padded.zero_()
-    padded[:, :old_in] = old_weight.to(dtype=padded.dtype, device="cpu")
-    adapted[START_CONV_KEY] = padded
-    return adapted, True
+    raise ValueError(
+        f"Cannot load conv weights: checkpoint {tuple(old_weight.shape)} "
+        f"vs model {tuple(new_weight.shape)}. "
+        f"v4.1 requires an exact {INPUT_PLANES}-plane match "
+        "(no 13→20 zero-pad)."
+    )
 
 
 def load_model_weights(
@@ -59,15 +48,15 @@ def load_model_weights(
     *,
     strict: bool = True,
 ) -> bool:
-    """Load weights into model, padding 13→20 input channels when needed.
+    """Load weights into model. Requires exact input-channel match.
 
-    Returns True when input-channel padding was applied.
+    Returns False always (no padding path). Kept as bool for call-site compatibility.
     """
     if state is None:
         return False
-    adapted, padded = adapt_model_state_dict(model, state)
+    adapted = adapt_model_state_dict(model, state)
     model.load_state_dict(adapted, strict=strict)
-    return padded
+    return False
 
 
 def load_training_state(
@@ -76,12 +65,9 @@ def load_training_state(
     scheduler: torch.optim.lr_scheduler.LRScheduler,
     checkpoint: dict[str, Any],
 ) -> bool:
-    """Restore a training checkpoint, dropping optimizer/scheduler on shape change."""
+    """Restore a training checkpoint. Optimizer and scheduler load with the model."""
 
-    padded = load_model_weights(model, checkpoint["model_state"])
-    if padded:
-        # Fresh optimizer/scheduler state: Adam moments do not match new channels.
-        return True
+    load_model_weights(model, checkpoint["model_state"])
     optimizer.load_state_dict(checkpoint["optimizer_state"])
     scheduler.load_state_dict(checkpoint["scheduler_state"])
     return False

@@ -271,37 +271,61 @@ def random_practice_board(rng=random, tier: int | None = None):
     return start.board, start.board.turn
 
 
+# Mate exam (v4.1): same fixed FEN curriculum Run #2 graded on. Random
+# K+Q/K+R scatters are for training tiers — not the ruler.
+_MATE_EXAM_MATE_IN_ONE = (
+    "8/8/8/8/8/2k5/5q2/K7 b - - 0 1",
+    "2r5/8/8/8/5k1K/8/8/8 b - - 0 1",
+    "8/8/8/1Q6/8/2K5/8/2k5 w - - 0 1",
+    "8/7R/8/8/8/K7/8/k7 w - - 0 1",
+)
+_MATE_EXAM_MATE_IN_TWO = (
+    "8/3q4/8/8/8/8/4k3/7K b - - 0 1",
+    "8/8/7Q/8/8/3K4/8/4k3 w - - 0 1",
+    "8/8/4K3/7k/5R2/8/8/8 w - - 0 1",
+    "2k5/8/8/4K3/8/8/1R6/8 w - - 0 1",
+)
+_MATE_EXAM_CORNERED = (
+    "7k/8/5K2/8/8/8/8/Q7 w - - 0 1",
+    "k7/8/2K5/8/8/8/8/7Q w - - 0 1",
+    "7K/8/5k2/8/8/8/8/q7 b - - 0 1",
+    "K7/8/2k5/8/8/8/8/7q b - - 0 1",
+)
+_MATE_EXAM_SYMMETRIES = (
+    None,
+    chess.flip_horizontal,
+    chess.flip_vertical,
+    chess.flip_diagonal,
+    chess.flip_anti_diagonal,
+)
+
+
+def _mate_exam_group(rng):
+    draw = rng.random()
+    if draw < 0.45:
+        return _MATE_EXAM_MATE_IN_ONE
+    if draw < 0.80:
+        return _MATE_EXAM_MATE_IN_TWO
+    return _MATE_EXAM_CORNERED
+
+
+def _mate_exam_randomize(board: chess.Board, rng) -> chess.Board:
+    transform = rng.choice(_MATE_EXAM_SYMMETRIES)
+    if transform is not None:
+        board = board.transform(transform)
+    if rng.random() < 0.5:
+        board = board.mirror()
+    return board
+
+
 def sample_mate_exam_board(rng) -> tuple[chess.Board, chess.Color]:
-    """Tier-1 K+Q or K+R vs K only — stable mate-exam material."""
-    templates = (
-        ((chess.KING, chess.QUEEN), (chess.KING,)),
-        ((chess.KING, chess.ROOK), (chess.KING,)),
-    )
-    for _ in range(400):
-        white_set, black_set = rng.choice(templates)
-        if rng.random() < 0.5:
-            white_set, black_set = black_set, white_set
-        board = _empty_board()
-        occupied: set[int] = set()
-        try:
-            for piece_type in white_set:
-                sq = _random_empty_square(rng, occupied)
-                occupied.add(sq)
-                _place(board, piece_type, chess.WHITE, sq)
-            for piece_type in black_set:
-                sq = _random_empty_square(rng, occupied)
-                occupied.add(sq)
-                _place(board, piece_type, chess.BLACK, sq)
-        except IndexError:
-            continue
-        # Strong side to move.
-        white_extra = any(
-            p.piece_type in (chess.QUEEN, chess.ROOK) for p in board.piece_map().values() if p.color == chess.WHITE
-        )
-        board.turn = chess.WHITE if white_extra else chess.BLACK
-        board.castling_rights = chess.BB_EMPTY
-        board.halfmove_clock = 0
-        board.fullmove_number = 1
-        if _accept_live_position(board) and len(board.piece_map()) == 3:
-            return board, board.turn
-    raise RuntimeError("Failed to sample a mate-exam board")
+    """Run #2 mate-exam boards: fixed K+Q / K+R FENs with symmetries.
+
+    Strong side always to move. Same seed-7 set Run #2 scored ~18/20 on.
+    """
+    board = chess.Board(rng.choice(_mate_exam_group(rng)))
+    board = _mate_exam_randomize(board, rng)
+    if not board.is_valid() or board.outcome(claim_draw=True) is not None:
+        raise RuntimeError(f"Invalid mate-exam board generated: {board.fen()}")
+    return board, board.turn
+

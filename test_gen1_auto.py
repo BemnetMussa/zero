@@ -1,14 +1,14 @@
 """Automatically test Generation 1 playing against itself for 10 moves."""
 
 import chess
-from tabula.model.model import TabulaNet
-from tabula.game.encoder import encode_board
-from tabula.mcts.search import MCTS
+from zero.model.model import ZeroNet
+from zero.game.encoder import encode_board
+from zero.mcts.search import MCTS
 
 def main():
     print("=== AUTOMATED TEST: GEN 1 vs GEN 1 ===")
     print("Initializing 13-Layer PyTorch Network...")
-    model = TabulaNet(num_res_blocks=5)
+    model = ZeroNet(num_res_blocks=5)
     model.eval()
 
     print("Initializing MCTS Calculator...")

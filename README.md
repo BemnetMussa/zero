@@ -20,7 +20,7 @@ Best case: a sharper practice rule.
 Worst case: you still understand self-play RL with your own hands.  
 **Both count.**
 
-<sub>Side project · formerly Tabula · Python package stays <code>tabula</code></sub>
+<sub>Side project · Python package <code>zero</code></sub>
 
 </div>
 
@@ -70,16 +70,16 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 
 # Play (random net unless you load weights)
-PYTHONPATH=src .venv/bin/python -m tabula.play
+PYTHONPATH=src .venv/bin/python -m zero.play
 
 # One cook
-PYTHONPATH=src .venv/bin/python -m tabula.pipeline \
+PYTHONPATH=src .venv/bin/python -m zero.pipeline \
   --no-tui \
   --output-dir ./checkpoints \
   --time-limit-hours 7.5
 
 # Can it mate?
-PYTHONPATH=src .venv/bin/python -m tabula.evaluate.mate_exam \
+PYTHONPATH=src .venv/bin/python -m zero.evaluate.mate_exam \
   --model path/to/weights.pt
 ```
 
@@ -106,15 +106,15 @@ Seed from a known-good Run #2 checkpoint (`weights_iter_1465.pt` or `ZERO_RESUME
 
 ```bash
 # Tactics (50 fixed boards)
-PYTHONPATH=src .venv/bin/python -m tabula.evaluate.benchmark \
+PYTHONPATH=src .venv/bin/python -m zero.evaluate.benchmark \
   --model path/to/weights.pt
 
 # Mate exam (20 fixed boards)
-PYTHONPATH=src .venv/bin/python -m tabula.evaluate.mate_exam \
+PYTHONPATH=src .venv/bin/python -m zero.evaluate.mate_exam \
   --model path/to/weights.pt
 
 # Offline DTZ only — never used in training
-PYTHONPATH=src .venv/bin/python -m tabula.evaluate.mate_exam \
+PYTHONPATH=src .venv/bin/python -m zero.evaluate.mate_exam \
   --model path/to/weights.pt --syzygy path/to/syzygy
 ```
 
@@ -125,7 +125,7 @@ Same exam every time. That is how you stay honest with yourself.
 ## Layout
 
 ```text
-src/tabula/
+src/zero/
   game/        rules, encoding, scoring
   model/       ResNet — policy + value
   mcts/        search

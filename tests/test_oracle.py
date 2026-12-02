@@ -8,7 +8,7 @@ from unittest import mock
 
 import chess
 
-from tabula.evaluate import oracle
+from zero.evaluate import oracle
 
 LOCAL_TABLES = Path(__file__).parents[1] / "syzygy/345"
 TABLES = os.environ.get("SYZYGY_PATH") or (str(LOCAL_TABLES) if LOCAL_TABLES.is_dir() else "")

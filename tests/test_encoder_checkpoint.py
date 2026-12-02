@@ -5,9 +5,9 @@ import unittest
 import chess
 import torch
 
-from tabula.checkpoint import adapt_model_state_dict, load_model_weights
-from tabula.game.encoder import INPUT_PLANES, encode_board
-from tabula.model.model import TabulaNet
+from zero.checkpoint import adapt_model_state_dict, load_model_weights
+from zero.game.encoder import INPUT_PLANES, encode_board
+from zero.model.model import ZeroNet
 
 
 class EncoderPlaneTests(unittest.TestCase):
@@ -28,8 +28,8 @@ class EncoderPlaneTests(unittest.TestCase):
 
 class WarmStartTests(unittest.TestCase):
     def test_13_channel_exact_match_loads(self) -> None:
-        old = TabulaNet(num_res_blocks=2, input_planes=13)
-        new = TabulaNet(num_res_blocks=2, input_planes=13)
+        old = ZeroNet(num_res_blocks=2, input_planes=13)
+        new = ZeroNet(num_res_blocks=2, input_planes=13)
         old_state = old.state_dict()
         adapted = adapt_model_state_dict(new, old_state)
         self.assertEqual(adapted["start_block.0.weight"].shape[1], 13)
@@ -38,8 +38,8 @@ class WarmStartTests(unittest.TestCase):
         self.assertEqual(out[0].shape[-1], 4672)
 
     def test_20_channel_checkpoint_is_refused(self) -> None:
-        wide = TabulaNet(num_res_blocks=2, input_planes=20)
-        narrow = TabulaNet(num_res_blocks=2, input_planes=13)
+        wide = ZeroNet(num_res_blocks=2, input_planes=20)
+        narrow = ZeroNet(num_res_blocks=2, input_planes=13)
         with self.assertRaises(ValueError) as ctx:
             adapt_model_state_dict(narrow, wide.state_dict())
         self.assertIn("exact", str(ctx.exception).lower())

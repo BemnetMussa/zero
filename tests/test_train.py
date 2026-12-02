@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 import torch
 
-from tabula.game.encoder import INPUT_PLANES
-from tabula.train.train import ENTROPY_BONUS, SelfPlayDataset, policy_loss_with_entropy
+from zero.game.encoder import INPUT_PLANES
+from zero.train.train import ENTROPY_BONUS, SelfPlayDataset, policy_loss_with_entropy
 
 
 class PolicyObjectiveTests(unittest.TestCase):

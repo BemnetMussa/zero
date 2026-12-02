@@ -8,17 +8,17 @@ import numpy as np
 
 import torch
 
-from tabula.game.action_encoder import ActionEncoder
-from tabula.game.encoder import encode_board
-from tabula.mcts.search import MCTS, Node, advance_root, visit_policy_target
-from tabula.selfplay import worker as worker_module
-from tabula.selfplay.practice import (
+from zero.game.action_encoder import ActionEncoder
+from zero.game.encoder import encode_board
+from zero.mcts.search import MCTS, Node, advance_root, visit_policy_target
+from zero.selfplay import worker as worker_module
+from zero.selfplay.practice import (
     TIER_PIECE_RANGES,
     TIER_WEIGHTS,
     sample_curriculum_board,
     sample_mate_exam_board,
 )
-from tabula.selfplay.worker import (
+from zero.selfplay.worker import (
     SelfPlayWorker,
     choose_move,
     temperature_for_ply,
@@ -43,7 +43,7 @@ class TemperatureScheduleTests(unittest.TestCase):
             }
         )
         with mock.patch(
-            "tabula.selfplay.worker.np.random.choice",
+            "zero.selfplay.worker.np.random.choice",
             return_value=1,
         ) as choice:
             selected = choose_move(root, tau=1.0)
@@ -57,7 +57,7 @@ class TemperatureScheduleTests(unittest.TestCase):
             children={m: SimpleNamespace(visit_count=v) for m, v in zip(moves, (200, 128, 64, 1))}
         )
         with mock.patch(
-            "tabula.selfplay.worker.np.random.choice",
+            "zero.selfplay.worker.np.random.choice",
             return_value=0,
         ) as choice:
             choose_move(root, tau=0.10)
@@ -159,7 +159,7 @@ class SelfPlayPathTests(unittest.TestCase):
             chess.Move.from_uci("d2d4"): Node(0.5, root),
         }
         with mock.patch(
-            "tabula.mcts.search.np.random.dirichlet",
+            "zero.mcts.search.np.random.dirichlet",
             return_value=[1.0, 0.0],
         ):
             MCTS._add_dirichlet(None, root, alpha=0.3, fraction=0.25)

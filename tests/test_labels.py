@@ -11,15 +11,15 @@ import chess
 import numpy as np
 import torch
 
-from tabula import pipeline, runtime
-from tabula.game.encoder import encode_board
-from tabula.evaluate import arena
-from tabula.mcts import search
-from tabula.mcts.search import terminal_value, tree_leaf_value
-from tabula.selfplay import labels, practice, worker
-from tabula.selfplay.labels import Record, game_result, label_game
-from tabula.train import train
-from tabula.train.train import SelfPlayDataset
+from zero import pipeline, runtime
+from zero.game.encoder import encode_board
+from zero.evaluate import arena
+from zero.mcts import search
+from zero.mcts.search import terminal_value, tree_leaf_value
+from zero.selfplay import labels, practice, worker
+from zero.selfplay.labels import Record, game_result, label_game
+from zero.train import train
+from zero.train.train import SelfPlayDataset
 
 PENALTY = labels.DEFAULT_REPETITION_PENALTY
 
@@ -105,7 +105,7 @@ class RepetitionPenaltyTests(unittest.TestCase):
 
     def test_penalty_is_configurable(self) -> None:
         board, _ = play(chess.STARTING_FEN, KNIGHT_SHUFFLE)
-        with mock.patch.dict(os.environ, {"TABULA_REPETITION_PENALTY": "-0.5"}):
+        with mock.patch.dict(os.environ, {"ZERO_REPETITION_PENALTY": "-0.5"}):
             self.assertAlmostEqual(game_result(board, None)[0], -0.5)
 
     def test_search_terminal_uses_penalty_for_side_to_move(self) -> None:
@@ -185,7 +185,7 @@ class NoHumanValuesTests(unittest.TestCase):
             source = inspect.getsource(module)
             for banned in ("material_white", "material_value", "tanh", "_VALUE", "CONTEMPT", "ADJUDICATE", "score_game"):
                 self.assertNotIn(banned, source, f"{banned} in {module.__name__}")
-        score_module = Path(__file__).parents[1] / "src/tabula/game/score.py"
+        score_module = Path(__file__).parents[1] / "src/zero/game/score.py"
         self.assertFalse(score_module.exists(), "human material scoring module still exists")
 
 

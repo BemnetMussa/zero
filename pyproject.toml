@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tabula"
+name = "zero"
 version = "0.0.1"
 description = "Chess learned from the rules alone, by self-play."
 readme = "README.md"

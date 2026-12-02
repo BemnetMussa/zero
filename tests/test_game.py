@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from tabula.game import Game, IllegalMove, random_reply
+from zero.game import Game, IllegalMove, random_reply
 
 
 class GameTests(unittest.TestCase):

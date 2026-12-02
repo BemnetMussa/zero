@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tabula / Zero Kaggle launcher — v4.1 gated curriculum (13-plane eyes).
+# Zero / Zero Kaggle launcher — v4.1 gated curriculum (13-plane eyes).
 # Warm-start from Run #2 weights (weights_iter_1465.pt). Bidirectional mate-exam gate.
 # Default: ~4.5 h canary. Overnight only if the exam holds.
 set -euo pipefail
@@ -12,7 +12,7 @@ export PYTHONPATH="${REPO_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 export ZERO_OUTPUT_DIR="${ZERO_OUTPUT_DIR:-/kaggle/working/checkpoints}"
-export TABULA_REPETITION_PENALTY="${TABULA_REPETITION_PENALTY:--0.20}"
+export ZERO_REPETITION_PENALTY="${ZERO_REPETITION_PENALTY:--0.20}"
 ZERO_SIMULATIONS="${ZERO_SIMULATIONS:-128}"
 ZERO_TIME_LIMIT_HOURS="${ZERO_TIME_LIMIT_HOURS:-4.5}"
 ZERO_GAMES="${ZERO_GAMES:-8}"
@@ -110,7 +110,7 @@ else
   RESUME_PATH=""
 fi
 
-echo "=== Tabula v4.1 launcher (gated curriculum, 13-plane eyes) ==="
+echo "=== Zero v4.1 launcher (gated curriculum, 13-plane eyes) ==="
 echo "REPO_ROOT=${REPO_ROOT}"
 echo "PYTHONPATH=${PYTHONPATH}"
 echo "PYTHON_BIN=${PYTHON_BIN}"
@@ -118,7 +118,7 @@ echo "ZERO_OUTPUT_DIR=${ZERO_OUTPUT_DIR}"
 echo "ZERO_SIMULATIONS=${ZERO_SIMULATIONS}"
 echo "ZERO_GAMES=${ZERO_GAMES}"
 echo "ZERO_TIME_LIMIT_HOURS=${ZERO_TIME_LIMIT_HOURS}"
-echo "TABULA_REPETITION_PENALTY=${TABULA_REPETITION_PENALTY}"
+echo "ZERO_REPETITION_PENALTY=${ZERO_REPETITION_PENALTY}"
 echo "ZERO_PREFERRED_SEED=${ZERO_PREFERRED_SEED}"
 echo "ZERO_RESUME_FROM=${RESUME_PATH:-<none>}"
 echo "GATE unlock>=${ZERO_CURRICULUM_UNLOCK_UP}/20 x${ZERO_CURRICULUM_UNLOCK_STREAK} | drop<=${ZERO_CURRICULUM_DROP_DOWN}/20"
@@ -154,7 +154,7 @@ if [[ "${HAS_LOCAL_CKPT}" -eq 0 && -n "${RESUME_PATH}" && -e "${RESUME_PATH}" ]]
   RESUME_ARGS=(--resume-from "${RESUME_PATH}")
 fi
 
-"${PYTHON_BIN}" -m tabula.pipeline \
+"${PYTHON_BIN}" -m zero.pipeline \
   --no-tui \
   --output-dir "${ZERO_OUTPUT_DIR}" \
   "${RESUME_ARGS[@]}" \

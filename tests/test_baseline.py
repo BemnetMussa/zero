@@ -11,14 +11,14 @@ from unittest import mock
 import chess
 import torch
 
-from tabula import pipeline
-from tabula.mcts.search import Node
-from tabula.runtime import RunPaths, load_checkpoint
-from tabula.selfplay import worker as worker_module
-from tabula.selfplay.worker import SelfPlayWorker
-from tabula.train.train import TrainResult, train as real_train
-from tabula.game.action_encoder import ActionEncoder
-from tabula.game.encoder import INPUT_PLANES
+from zero import pipeline
+from zero.mcts.search import Node
+from zero.runtime import RunPaths, load_checkpoint
+from zero.selfplay import worker as worker_module
+from zero.selfplay.worker import SelfPlayWorker
+from zero.train.train import TrainResult, train as real_train
+from zero.game.action_encoder import ActionEncoder
+from zero.game.encoder import INPUT_PLANES
 
 
 class FakeState:
@@ -221,7 +221,7 @@ class StandardStartTests(unittest.TestCase):
         worker.train_starts = "curriculum"
 
         board = chess.Board("8/8/8/8/8/2k5/5q2/K7 b - - 0 1")
-        from tabula.selfplay.practice import CurriculumStart
+        from zero.selfplay.practice import CurriculumStart
 
         fake_start = CurriculumStart(board=board, tier=1, piece_count=3)
 

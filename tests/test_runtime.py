@@ -6,7 +6,7 @@ from unittest import mock
 
 import torch
 
-from tabula.runtime import (
+from zero.runtime import (
     RunPaths,
     WallClockBudget,
     atomic_jsonl_append,
@@ -34,7 +34,7 @@ class RuntimePersistenceTests(unittest.TestCase):
             destination = Path(tmp) / "state.pt"
             atomic_torch_save({"version": 1}, destination)
             with (
-                mock.patch("tabula.runtime.torch.save", side_effect=OSError("disk full")),
+                mock.patch("zero.runtime.torch.save", side_effect=OSError("disk full")),
                 self.assertRaises(OSError),
             ):
                 atomic_torch_save({"version": 2}, destination)
@@ -116,7 +116,7 @@ class RuntimePersistenceTests(unittest.TestCase):
                 paths.checkpoint_path(iteration).write_bytes(b"x")
             low_usage = mock.Mock(free=1024)
             with mock.patch(
-                "tabula.runtime.shutil.disk_usage",
+                "zero.runtime.shutil.disk_usage",
                 side_effect=[low_usage, low_usage],
             ):
                 ok, free_bytes, removed = check_disk_capacity(
@@ -205,7 +205,7 @@ class RuntimeBudgetTests(unittest.TestCase):
 
     def test_peak_cuda_memory_has_cpu_fallback(self) -> None:
         self.assertEqual(peak_cuda_memory_mib(torch.device("cpu")), 0.0)
-        with mock.patch("tabula.runtime.torch.cuda.max_memory_allocated", return_value=2**20):
+        with mock.patch("zero.runtime.torch.cuda.max_memory_allocated", return_value=2**20):
             self.assertEqual(peak_cuda_memory_mib(torch.device("cuda:0")), 1.0)
 
 

@@ -36,7 +36,7 @@ if [[ -n "${ZERO_RESUME_FROM:-}" || -n "${ZERO_SEED_WEIGHTS:-}" ]]; then
 fi
 
 CMD=(
-  "${PYTHON_BIN}" -m tabula.pipeline
+  "${PYTHON_BIN}" -m zero.pipeline
   --train-starts standard
   --no-resume
   --no-curriculum-gate

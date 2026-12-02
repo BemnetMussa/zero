@@ -1,7 +1,7 @@
 import unittest
 
-from tabula.selfplay.curriculum_gate import CurriculumGate, weights_for_max_tier
-from tabula.selfplay.practice import choose_tier
+from zero.selfplay.curriculum_gate import CurriculumGate, weights_for_max_tier
+from zero.selfplay.practice import choose_tier
 
 
 class CurriculumGateTests(unittest.TestCase):

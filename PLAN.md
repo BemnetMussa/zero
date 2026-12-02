@@ -1,6 +1,6 @@
-# Tabula — ten days
+# Zero — ten days
 
-Folder: `Documents/AI/tabula`. This overview stays loose on purpose. We read as we go, then change the net and the search so they fit this PC. The pass/fail list is in [prd/Tabula-PRD.md](prd/Tabula-PRD.md).
+Folder: `Documents/AI/zero`. This overview stays loose on purpose. We read as we go, then change the net and the search so they fit this PC. The pass/fail list is in [prd/Zero-PRD.md](prd/Zero-PRD.md).
 
 ## This PC
 
@@ -19,7 +19,7 @@ Nothing about network size or search depth is frozen. If a step does not fit thi
 3. **Read.** How a self-play player turns a board into input and a move into a label. Notes land in "What we changed".
 4. **A small net.** A policy head and a value head. One forward pass on the 3050 Ti. If it does not fit in 4 GB, we cut it down the same day.
 5. **Search.** The net guides a tree of future moves.
-6. **Self-play.** Tabula plays a full game against itself, and we store that game.
+6. **Self-play.** Zero plays a full game against itself, and we store that game.
 7. **One update.** The net learns from games it played. Stopping the run keeps the last weights.
 8. **The ladder.** A 20-game match. A new generation replaces the old one only when it scores more than half the points.
 9. **Play any generation.** Pick generation 0 or the latest on the board. Training can stop and start again.

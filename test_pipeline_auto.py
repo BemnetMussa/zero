@@ -13,7 +13,7 @@ def main():
         
     pt_files = [f for f in os.listdir(data_dir) if f.endswith(".pt")]
     if not pt_files:
-        print("ERROR: No .pt files found in data/. Run python -m tabula.selfplay.worker first.")
+        print("ERROR: No .pt files found in data/. Run python -m zero.selfplay.worker first.")
         return
         
     # Get the most recently created file

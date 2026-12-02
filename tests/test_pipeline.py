@@ -6,9 +6,9 @@ from unittest import mock
 
 import torch
 
-from tabula import pipeline
-from tabula.runtime import RunPaths, load_checkpoint
-from tabula.train.train import TrainResult
+from zero import pipeline
+from zero.runtime import RunPaths, load_checkpoint
+from zero.train.train import TrainResult
 
 
 class FakeWorker:
@@ -124,7 +124,7 @@ class SelfPlayResilienceTests(unittest.TestCase):
             "stalled_rollouts_dropped": 0,
             "peak_cuda_memory_mib": 0.0,
         }
-        with self.assertLogs("tabula.pipeline", level="WARNING") as captured:
+        with self.assertLogs("zero.pipeline", level="WARNING") as captured:
             pipeline._print_iteration_metrics(metrics)
         self.assertIn("TRIPWIRE", "\n".join(captured.output))
 

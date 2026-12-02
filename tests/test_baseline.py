@@ -354,6 +354,28 @@ class BaselineOptimizerCheckpointTests(unittest.TestCase):
             )
         self.assertEqual(result.optimizer_updates, 3)
 
+    def test_train_max_updates_ignores_short_epoch_budget(self) -> None:
+        """Smoke bug: 3 batches/epoch × 20 epochs stopped at 60 < 64."""
+        import numpy as np
+
+        pi = np.zeros(4672, dtype=np.float32)
+        z = np.array([0.0], dtype=np.float32)
+        w = np.array([1.0], dtype=np.float32)
+        rows = [
+            (np.zeros((INPUT_PLANES, 8, 8), dtype=np.float32), pi, z, w)
+            for _ in range(4)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            torch.save(rows, Path(tmp) / "replay.pt")
+            result = real_train(
+                data_dir=tmp,
+                batch_size=2,
+                epochs=1,  # would only allow 2 updates if epochs capped the window
+                device="cpu",
+                max_updates=5,
+            )
+        self.assertEqual(result.optimizer_updates, 5)
+
     def test_baseline_checkpoint_every_n_updates(self) -> None:
         FakeWorker.outcomes = [
             ([("s", "p", "z", 1.0)], "CHECKMATE", 4),

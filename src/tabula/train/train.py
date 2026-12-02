@@ -191,7 +191,16 @@ def train(
     if max_updates is not None:
         if max_updates <= 0:
             raise ValueError("max_updates must be positive when set")
-        print(f"Baseline update cap: stop after {max_updates} optimizer steps")
+        # Baseline: keep cycling the replay buffer until exactly N updates.
+        # Do not stop early when `epochs` runs out with a short buffer (smoke
+        # hit 60/64 when 3 batches/epoch × 20 epochs < 64).
+        print(
+            f"Baseline update window: exactly {max_updates} optimizer steps "
+            f"(epochs={epochs} only paces the LR schedule)"
+        )
+        epoch_budget = None
+    else:
+        epoch_budget = epochs
     model.train()
     
     avg_p_loss = 0.0
@@ -199,7 +208,13 @@ def train(
     avg_total_loss = 0.0
     current_lr = scheduler.get_last_lr()[0]
     optimizer_updates = 0
-    for epoch in range(epochs):
+    epoch = 0
+    while True:
+        if epoch_budget is not None and epoch >= epoch_budget:
+            break
+        if max_updates is not None and optimizer_updates >= max_updates:
+            break
+
         epoch_policy_loss = 0.0
         epoch_value_loss = 0.0
         epoch_total_loss = 0.0
@@ -242,10 +257,11 @@ def train(
                 break
 
         if epoch_batches == 0:
-            break
+            raise RuntimeError("Training dataloader produced no batches")
 
         scheduler.step()
         current_lr = scheduler.get_last_lr()[0]
+        epoch += 1
         
         # Calculate averages for logging
         avg_p_loss = epoch_policy_loss / epoch_batches
@@ -254,16 +270,24 @@ def train(
         
         elapsed = time.time() - start_time
         print(
-            f"Epoch {epoch+1:02d}/{epochs} [{elapsed:.1f}s] lr={current_lr:.6f} - "
+            f"Epoch {epoch:02d}"
+            f"{'' if epoch_budget is None else f'/{epoch_budget}'} "
+            f"[{elapsed:.1f}s] lr={current_lr:.6f} - "
             f"Total Loss: {avg_total_loss:.4f} (Policy: {avg_p_loss:.4f}, Value: {avg_v_loss:.4f}) "
             f"| updates={optimizer_updates}"
         )
         if live is not None:
-            live.show_training(epoch + 1, epochs, avg_total_loss, avg_p_loss, avg_v_loss)
+            live.show_training(epoch, epoch_budget or epoch, avg_total_loss, avg_p_loss, avg_v_loss)
 
         if hit_update_cap:
             print(f"Reached max_updates={max_updates}; ending train call.")
             break
+
+    if max_updates is not None and optimizer_updates != max_updates:
+        raise RuntimeError(
+            f"Baseline update window incomplete: got {optimizer_updates} "
+            f"optimizer steps, need exactly {max_updates}"
+        )
 
     return TrainResult(
         model=model,

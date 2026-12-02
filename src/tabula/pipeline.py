@@ -327,6 +327,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--arena-games", type=int, default=0)
+    parser.add_argument(
+        "--arena-every",
+        type=int,
+        default=1,
+        help=(
+            "Run arena eval every N completed iterations when --arena-games > 0. "
+            "Baseline cooks use a larger game count with arena-every > 1 so eval "
+            "does not dominate the compute budget."
+        ),
+    )
     parser.add_argument("--mate-exam-every", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS)
@@ -411,6 +421,8 @@ def run(args: argparse.Namespace) -> int:
         raise ValueError("simulations must be positive")
     if args.arena_games < 0:
         raise ValueError("arena_games cannot be negative")
+    if args.arena_every < 1:
+        raise ValueError("arena_every must be positive")
     if args.batch_size <= 0:
         raise ValueError("batch_size must be positive")
     if args.epochs <= 0:
@@ -643,7 +655,12 @@ def run(args: argparse.Namespace) -> int:
                     "score_rate": None,
                     "promoted": promoted,
                 }
-                if args.arena_games > 0 and paths.champion_weights.exists():
+                run_arena = (
+                    args.arena_games > 0
+                    and paths.champion_weights.exists()
+                    and iteration % args.arena_every == 0
+                )
+                if run_arena:
                     arena = Arena(
                         champion_path=paths.champion_weights,
                         challenger_path=candidate_path,

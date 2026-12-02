@@ -112,6 +112,7 @@ class TrainResult:
     total_loss: float
     learning_rate: float
     examples: int
+    optimizer_updates: int = 0
 
 
 def train(
@@ -123,8 +124,14 @@ def train(
     batch_size=DEFAULT_BATCH_SIZE,
     epochs=DEFAULT_EPOCHS,
     device=None,
+    max_updates: int | None = None,
 ):
-    """Train one iteration and return all state needed for an atomic checkpoint."""
+    """Train one iteration and return all state needed for an atomic checkpoint.
+
+    When `max_updates` is set (baseline profile), stop after that many
+    `optimizer.step()` calls instead of running all epochs. Curriculum cooks
+    leave `max_updates=None` and keep the epoch-based schedule.
+    """
     print("=== Zero - AlphaZero Training Loop (v0.3) ===")
     
     # --- Configuration ---
@@ -181,17 +188,25 @@ def train(
     
     # 4. Training Loop
     print("\n--- 3. Starting Training Loop ---")
+    if max_updates is not None:
+        if max_updates <= 0:
+            raise ValueError("max_updates must be positive when set")
+        print(f"Baseline update cap: stop after {max_updates} optimizer steps")
     model.train()
     
     avg_p_loss = 0.0
     avg_v_loss = 0.0
     avg_total_loss = 0.0
+    current_lr = scheduler.get_last_lr()[0]
+    optimizer_updates = 0
     for epoch in range(epochs):
         epoch_policy_loss = 0.0
         epoch_value_loss = 0.0
         epoch_total_loss = 0.0
+        epoch_batches = 0
         
         start_time = time.time()
+        hit_update_cap = False
         
         for batch_idx, (states, pis, zs, weights) in enumerate(dataloader):
             # Move data to GPU asynchronously
@@ -215,26 +230,40 @@ def train(
             # Backward pass & optimize
             total_loss.backward()
             optimizer.step()
+            optimizer_updates += 1
+            epoch_batches += 1
             
             epoch_policy_loss += loss_p.item()
             epoch_value_loss += loss_v.item()
             epoch_total_loss += total_loss.item()
 
+            if max_updates is not None and optimizer_updates >= max_updates:
+                hit_update_cap = True
+                break
+
+        if epoch_batches == 0:
+            break
+
         scheduler.step()
         current_lr = scheduler.get_last_lr()[0]
         
         # Calculate averages for logging
-        avg_p_loss = epoch_policy_loss / len(dataloader)
-        avg_v_loss = epoch_value_loss / len(dataloader)
-        avg_total_loss = epoch_total_loss / len(dataloader)
+        avg_p_loss = epoch_policy_loss / epoch_batches
+        avg_v_loss = epoch_value_loss / epoch_batches
+        avg_total_loss = epoch_total_loss / epoch_batches
         
         elapsed = time.time() - start_time
         print(
             f"Epoch {epoch+1:02d}/{epochs} [{elapsed:.1f}s] lr={current_lr:.6f} - "
-            f"Total Loss: {avg_total_loss:.4f} (Policy: {avg_p_loss:.4f}, Value: {avg_v_loss:.4f})"
+            f"Total Loss: {avg_total_loss:.4f} (Policy: {avg_p_loss:.4f}, Value: {avg_v_loss:.4f}) "
+            f"| updates={optimizer_updates}"
         )
         if live is not None:
             live.show_training(epoch + 1, epochs, avg_total_loss, avg_p_loss, avg_v_loss)
+
+        if hit_update_cap:
+            print(f"Reached max_updates={max_updates}; ending train call.")
+            break
 
     return TrainResult(
         model=model,
@@ -245,6 +274,7 @@ def train(
         total_loss=avg_total_loss,
         learning_rate=current_lr,
         examples=len(dataset),
+        optimizer_updates=optimizer_updates,
     )
 
 if __name__ == "__main__":

@@ -63,6 +63,7 @@ class SelfPlayWorker:
         self.last_pgn = None
         self.last_tier = None
         self.curriculum_weights = None
+        self.train_starts = "curriculum"
 
     def play_game(
         self,
@@ -73,19 +74,29 @@ class SelfPlayWorker:
         practice=False,
         tier: int | None = None,
         weights: dict[int, float] | None = None,
+        train_starts: str | None = None,
     ):
-        """Play one curriculum game; every ply is a full noisy search.
+        """Play one self-play game; every ply is a full noisy search.
 
         `practice` is accepted for call-site compatibility. Run #4 samples from
         the gated piece staircase (tier weights from the curriculum gate).
+        Baseline profile uses `train_starts="standard"` — always the normal
+        initial position; never calls `sample_curriculum_board`.
         """
         del practice
-        mix = weights if weights is not None else getattr(self, "curriculum_weights", None)
-        start = sample_curriculum_board(tier=tier, weights=mix)
-        board = start.board
-        tier_id = start.tier
-        start_pieces = start.piece_count
-        start_fen = board.fen()
+        mode = train_starts or getattr(self, "train_starts", None) or "curriculum"
+        if mode == "standard":
+            board = chess.Board()
+            tier_id = 4
+            start_pieces = len(board.piece_map())
+            start_fen = board.fen()
+        else:
+            mix = weights if weights is not None else getattr(self, "curriculum_weights", None)
+            start = sample_curriculum_board(tier=tier, weights=mix)
+            board = start.board
+            tier_id = start.tier
+            start_pieces = start.piece_count
+            start_fen = board.fen()
 
         records = []
         last_move = None
@@ -194,6 +205,7 @@ class SelfPlayWorker:
             "result": result,
             "reward_white": reward,
             "start_fen": start_fen,
+            "train_starts": mode,
         }
         self.last_pgn = _board_to_pgn(board, start_fen, result, termination, tier_id)
 

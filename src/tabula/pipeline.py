@@ -46,6 +46,8 @@ LOGGER = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LEGACY_LATEST = PROJECT_ROOT / "models" / "tabula_v0.2_latest.pth"
 LEGACY_CHAMPION = PROJECT_ROOT / "models" / "tabula_v0.2_champion.pth"
+# Baseline cook: fixed optimizer-step window when --checkpoint-every-updates is unset.
+DEFAULT_BASELINE_CHECKPOINT_UPDATES = 64
 
 
 @dataclass
@@ -110,24 +112,31 @@ def run_selfplay_phase(
     live: LiveBoard | None = None,
     thermal: ThermalGuard | None = None,
     curriculum_weights: dict[int, float] | None = None,
+    train_starts: str = "curriculum",
 ) -> tuple[list[Any], SelfPlayStats, list[str], list[str]]:
     """Run self-play while tolerating a bounded number of game-level failures.
 
     Returns replay rows, stats, mate PGNs, and draw PGNs collected this iteration.
+    Baseline (`train_starts="standard"`) ignores curriculum weights and always
+    starts from the normal initial position.
     """
 
     if games <= 0:
         raise ValueError("games must be positive")
     if not 0.0 <= max_game_error_rate < 1.0:
         raise ValueError("max_game_error_rate must be in [0, 1)")
+    if train_starts not in ("curriculum", "standard"):
+        raise ValueError("train_starts must be 'curriculum' or 'standard'")
 
     all_data: list[Any] = []
     stats = SelfPlayStats(games_requested=games)
     allowed_errors = _allowed_game_errors(games, max_game_error_rate)
     mate_pgns: list[str] = []
     draw_pgns: list[str] = []
-    if curriculum_weights is not None:
-        worker.curriculum_weights = curriculum_weights
+    worker.train_starts = train_starts
+    play_weights = None if train_starts == "standard" else curriculum_weights
+    if play_weights is not None:
+        worker.curriculum_weights = play_weights
 
     for game_index in range(games):
         stats.games_attempted += 1
@@ -135,7 +144,11 @@ def run_selfplay_phase(
         try:
             if thermal is not None:
                 thermal.check_and_cool()
-            data = worker.play_game(live=live, weights=curriculum_weights)
+            data = worker.play_game(
+                live=live,
+                weights=play_weights,
+                train_starts=train_starts,
+            )
         except Exception as exc:
             stats.game_errors += 1
             error_traceback = traceback.format_exc()
@@ -195,8 +208,17 @@ def run_selfplay_phase(
     return all_data, stats, mate_pgns, draw_pgns
 
 
-def _seed_weights(paths: RunPaths, checkpoint: dict[str, Any] | None) -> Path | None:
-    """Resolve raw weights for self-play, reconstructing them from a checkpoint."""
+def _seed_weights(
+    paths: RunPaths,
+    checkpoint: dict[str, Any] | None,
+    *,
+    allow_legacy: bool = True,
+) -> Path | None:
+    """Resolve raw weights for self-play, reconstructing them from a checkpoint.
+
+    Baseline cooks set `allow_legacy=False` so a leftover `models/tabula_v0.2_*.pth`
+    cannot silently warm-start a fresh standard-start experiment.
+    """
 
     if checkpoint is not None:
         # Raw files are derived artifacts. Rebuild them even when an older one
@@ -206,7 +228,10 @@ def _seed_weights(paths: RunPaths, checkpoint: dict[str, Any] | None) -> Path | 
         if checkpoint.get("metadata", {}).get("metrics", {}).get("promoted"):
             atomic_torch_save(checkpoint["model_state"], paths.champion_weights)
         return paths.latest_weights
-    for candidate in (paths.latest_weights, LEGACY_LATEST, paths.champion_weights, LEGACY_CHAMPION):
+    candidates = [paths.latest_weights, paths.champion_weights]
+    if allow_legacy:
+        candidates.extend([LEGACY_LATEST, LEGACY_CHAMPION])
+    for candidate in candidates:
         if candidate.exists():
             return candidate
     return None
@@ -219,6 +244,10 @@ def _iteration_metrics(
     duration_seconds: float,
     peak_cuda_mib: float,
     arena_metrics: dict[str, Any],
+    *,
+    cumulative_optimizer_steps: int = 0,
+    wall_seconds_total: float = 0.0,
+    train_starts: str = "curriculum",
 ) -> dict[str, Any]:
     return {
         "event": "iteration_complete",
@@ -228,6 +257,10 @@ def _iteration_metrics(
         "value_loss": result.value_loss,
         "total_loss": result.total_loss,
         "learning_rate": result.learning_rate,
+        "optimizer_updates": result.optimizer_updates,
+        "cumulative_optimizer_steps": cumulative_optimizer_steps,
+        "wall_seconds_total": wall_seconds_total,
+        "train_starts": train_starts,
         "cap_termination_rate": stats.cap_termination_rate,
         "games_completed": stats.games_completed,
         "games_attempted": stats.games_attempted,
@@ -308,6 +341,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--snapshot-every", type=int, default=25)
     parser.add_argument("--min-free-gb", type=float, default=2.0)
     parser.add_argument(
+        "--train-starts",
+        choices=("curriculum", "standard"),
+        default="curriculum",
+        help=(
+            "curriculum (default): Run #4 piece-staircase starts. "
+            "standard: baseline — 100%% normal initial position, no curriculum sampling."
+        ),
+    )
+    parser.add_argument(
+        "--checkpoint-every-updates",
+        type=int,
+        default=0,
+        help=(
+            "When >0, each train() call stops after this many optimizer steps "
+            "(baseline fixed interval). 0 keeps the epoch-based curriculum schedule. "
+            f"standard starts default to {DEFAULT_BASELINE_CHECKPOINT_UPDATES} if left 0."
+        ),
+    )
+    parser.add_argument(
         "--curriculum-gate",
         dest="curriculum_gate",
         action="store_true",
@@ -377,12 +429,22 @@ def run(args: argparse.Namespace) -> int:
         raise ValueError("snapshot_every must be positive")
     if args.min_free_gb < 0:
         raise ValueError("min_free_gb cannot be negative")
+    if args.checkpoint_every_updates < 0:
+        raise ValueError("checkpoint_every_updates cannot be negative")
     if args.curriculum_unlock_streak < 1:
         raise ValueError("curriculum_unlock_streak must be positive")
     if not 0 <= args.curriculum_drop_down < args.curriculum_unlock_up <= 20:
         raise ValueError(
             "need 0 <= curriculum_drop_down < curriculum_unlock_up <= 20"
         )
+    is_baseline = args.train_starts == "standard"
+    if is_baseline and args.resume_from:
+        raise ValueError(
+            "baseline (train-starts=standard) refuses --resume-from; "
+            "use a fresh --output-dir and --no-resume (no Run #2 warm-start)"
+        )
+    if is_baseline and args.checkpoint_every_updates == 0:
+        args.checkpoint_every_updates = DEFAULT_BASELINE_CHECKPOINT_UPDATES
     paths = RunPaths.from_value(args.output_dir)
     paths.ensure()
     if not _storage_ready(
@@ -406,14 +468,14 @@ def run(args: argparse.Namespace) -> int:
     )
     iteration = int(checkpoint.get("iteration", 0)) + 1 if checkpoint else 1
     final_iteration = iteration + args.iterations - 1
-    model_path = _seed_weights(paths, checkpoint)
+    model_path = _seed_weights(paths, checkpoint, allow_legacy=not is_baseline)
 
     prior_gate = None
     if checkpoint is not None:
         prior_gate = (checkpoint.get("metadata") or {}).get("curriculum_gate")
     gate = CurriculumGate.from_state(
         prior_gate,
-        enabled=bool(args.curriculum_gate),
+        enabled=bool(args.curriculum_gate) and not is_baseline,
         unlock_up=args.curriculum_unlock_up,
         drop_down=args.curriculum_drop_down,
         unlock_streak_needed=args.curriculum_unlock_streak,
@@ -423,11 +485,27 @@ def run(args: argparse.Namespace) -> int:
     budget = WallClockBudget(args.time_limit_hours)
     previous_iteration_seconds: float | None = None
     live = None if args.no_tui else LiveBoard()
+    cumulative_optimizer_steps = 0
+    if checkpoint is not None:
+        cumulative_optimizer_steps = int(
+            (checkpoint.get("metadata") or {}).get("cumulative_optimizer_steps", 0)
+        )
+    train_max_updates = (
+        args.checkpoint_every_updates if args.checkpoint_every_updates > 0 else None
+    )
 
     print(f"Device: {device}")
     print(f"Output: {paths.root}")
     print(f"MCTS simulations: {args.simulations}")
     print(f"Repetition penalty: {repetition_penalty():+.2f}")
+    print(f"Train starts: {args.train_starts}")
+    if train_max_updates is not None:
+        print(f"Checkpoint every updates: {train_max_updates}")
+    if is_baseline:
+        print(
+            "Baseline profile: standard starts | no curriculum sampling | "
+            "no exam-driven tier updates | fresh init (no --resume-from)"
+        )
     print(
         f"Curriculum gate: {'ON' if gate.enabled else 'OFF'} | "
         f"max_tier={gate.max_tier} | unlock>={gate.unlock_up}/20 "
@@ -475,7 +553,9 @@ def run(args: argparse.Namespace) -> int:
                     num_simulations=args.simulations,
                     num_res_blocks=DEFAULT_RES_BLOCKS,
                 )
-                curriculum_weights = gate.weights()
+                worker.train_starts = args.train_starts
+                # Baseline ignores gate weights so self-play stays 100% standard start.
+                curriculum_weights = None if is_baseline else gate.weights()
                 replay, stats, mate_pgns, draw_pgns = run_selfplay_phase(
                     worker,
                     args.games,
@@ -485,6 +565,7 @@ def run(args: argparse.Namespace) -> int:
                     live=live,
                     thermal=thermal,
                     curriculum_weights=curriculum_weights,
+                    train_starts=args.train_starts,
                 )
                 atomic_torch_save(replay, paths.replay_path(iteration))
                 if args.mate_exam_every and iteration % args.mate_exam_every == 0:
@@ -507,7 +588,9 @@ def run(args: argparse.Namespace) -> int:
                     epochs=args.epochs,
                     device=device,
                     live=live,
+                    max_updates=train_max_updates,
                 )
+                cumulative_optimizer_steps += int(result.optimizer_updates)
 
                 candidate_path = paths.root / f".candidate_iter_{iteration:04d}.pt"
                 atomic_torch_save(result.model.state_dict(), candidate_path)
@@ -518,23 +601,38 @@ def run(args: argparse.Namespace) -> int:
                         num_simulations=args.simulations,
                         out_path=str(paths.root / f"mate_exam_iter_{iteration:04d}.json"),
                     )
-                    gate_event = gate.update_from_exam(
-                        exam_summary["mates"],
-                        exam_summary["n"],
-                    )
-                    gate_event["iteration_idx"] = iteration
-                    _log_record(
-                        paths.metrics_path,
-                        gate_event["event"],
-                        **{k: v for k, v in gate_event.items() if k != "event"},
-                    )
-                    print(
-                        f"Curriculum gate: exam {exam_summary['mates']}/"
-                        f"{exam_summary['n']} → {gate_event['action']} | "
-                        f"max_tier {gate_event['max_tier_before']}→"
-                        f"{gate_event['max_tier_after']} | "
-                        f"weights={gate.weights()}"
-                    )
+                    # Baseline: exam may log offline, but never steers tier mix.
+                    if not is_baseline:
+                        gate_event = gate.update_from_exam(
+                            exam_summary["mates"],
+                            exam_summary["n"],
+                        )
+                        gate_event["iteration_idx"] = iteration
+                        _log_record(
+                            paths.metrics_path,
+                            gate_event["event"],
+                            **{k: v for k, v in gate_event.items() if k != "event"},
+                        )
+                        print(
+                            f"Curriculum gate: exam {exam_summary['mates']}/"
+                            f"{exam_summary['n']} → {gate_event['action']} | "
+                            f"max_tier {gate_event['max_tier_before']}→"
+                            f"{gate_event['max_tier_after']} | "
+                            f"weights={gate.weights()}"
+                        )
+                    else:
+                        _log_record(
+                            paths.metrics_path,
+                            "mate_exam_offline",
+                            iteration_idx=iteration,
+                            mates=exam_summary["mates"],
+                            n=exam_summary["n"],
+                            train_starts=args.train_starts,
+                        )
+                        print(
+                            f"Baseline mate exam (offline, no gate update): "
+                            f"{exam_summary['mates']}/{exam_summary['n']}"
+                        )
                 promoted = not paths.champion_weights.exists()
                 arena_metrics: dict[str, Any] = {
                     "arena_games": 0,
@@ -542,26 +640,44 @@ def run(args: argparse.Namespace) -> int:
                     "arena_losses": 0,
                     "arena_draws": 0,
                     "arena_win_rate": None,
+                    "score_rate": None,
                     "promoted": promoted,
                 }
                 if args.arena_games > 0 and paths.champion_weights.exists():
                     arena = Arena(
                         champion_path=paths.champion_weights,
                         challenger_path=candidate_path,
+                        num_simulations=args.simulations,
                     )
                     promoted = arena.evaluate(
                         num_games=args.arena_games,
                         live=live,
                         promote=False,
                     )
+                    score_rate = arena.last_win_rate
                     arena_metrics = {
                         "arena_games": arena.last_games,
                         "arena_wins": arena.last_wins,
                         "arena_losses": arena.last_losses,
                         "arena_draws": arena.last_draws,
-                        "arena_win_rate": arena.last_win_rate,
+                        "arena_win_rate": score_rate,
+                        "score_rate": score_rate,
                         "promoted": promoted,
                     }
+                    _log_record(
+                        paths.metrics_path,
+                        "baseline_eval" if is_baseline else "arena_eval",
+                        iteration_idx=iteration,
+                        cumulative_optimizer_steps=cumulative_optimizer_steps,
+                        wall_seconds_total=budget.elapsed_seconds,
+                        games=arena.last_games,
+                        wins=arena.last_wins,
+                        draws=arena.last_draws,
+                        losses=arena.last_losses,
+                        score_rate=score_rate,
+                        simulations=args.simulations,
+                        peak_cuda_memory_mib=peak_cuda_memory_mib(device),
+                    )
                     if live is not None:
                         live.note_match(
                             arena.last_win_rate,
@@ -583,9 +699,14 @@ def run(args: argparse.Namespace) -> int:
                     duration,
                     peak_memory,
                     arena_metrics,
+                    cumulative_optimizer_steps=cumulative_optimizer_steps,
+                    wall_seconds_total=budget.elapsed_seconds,
+                    train_starts=args.train_starts,
                 )
                 metrics["curriculum_max_tier"] = gate.max_tier
-                metrics["curriculum_weights"] = gate.weights()
+                metrics["curriculum_weights"] = (
+                    None if is_baseline else gate.weights()
+                )
                 if gate_event is not None:
                     metrics["curriculum_gate_action"] = gate_event["action"]
                 payload = checkpoint_payload(
@@ -599,6 +720,8 @@ def run(args: argparse.Namespace) -> int:
                         "selfplay": asdict(stats),
                         "repetition_penalty": repetition_penalty(),
                         "curriculum_gate": gate.to_state(),
+                        "cumulative_optimizer_steps": cumulative_optimizer_steps,
+                        "train_starts": args.train_starts,
                     },
                 )
 

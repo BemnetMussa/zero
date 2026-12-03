@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Zero baseline cook launcher (Agreed Research Direction).
+# Zero baseline cook launcher (Agreed Research Direction) — local PC.
 # Fresh init, 100% standard starts, no curriculum gate steering, step checkpoints.
 # Does NOT warm-start from Run #2. Leaves Run #4 curriculum launcher untouched.
+# Kaggle counterpart: scripts/kaggle_baseline.sh (same knobs; session continue allowed).
 #
 # Safety: refuses to run the full cook unless ZERO_BASELINE_CONFIRM=1.
 # Default dry-run only prints the command.
 #
-# Locked experiment knobs (review compute budget in wiki
-# "Baseline experiment — full config" before confirming):
-#   checkpoint window = 64 optimizer updates (exact)
-#   arena = 100 games every 5 checkpoints, same sims as self-play
+# Locked knobs (wiki: "Baseline experiment — full config"):
+#   64 optimizer updates / window (exact)
+#   8 self-play games @ 128 sims
+#   arena 40 games every 10 windows
+#   24 h wall cap
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,8 +26,8 @@ ZERO_GAMES="${ZERO_GAMES:-8}"
 ZERO_TIME_LIMIT_HOURS="${ZERO_TIME_LIMIT_HOURS:-24}"
 ZERO_CHECKPOINT_EVERY_UPDATES="${ZERO_CHECKPOINT_EVERY_UPDATES:-64}"
 ZERO_KEEP_CHECKPOINTS="${ZERO_KEEP_CHECKPOINTS:-40}"
-ZERO_ARENA_GAMES="${ZERO_ARENA_GAMES:-100}"
-ZERO_ARENA_EVERY="${ZERO_ARENA_EVERY:-5}"
+ZERO_ARENA_GAMES="${ZERO_ARENA_GAMES:-40}"
+ZERO_ARENA_EVERY="${ZERO_ARENA_EVERY:-10}"
 ZERO_ITERATIONS="${ZERO_ITERATIONS:-200}"
 ZERO_BATCH_SIZE="${ZERO_BATCH_SIZE:-256}"
 ZERO_EPOCHS="${ZERO_EPOCHS:-40}"
@@ -59,7 +61,8 @@ echo "Baseline cook command:"
 printf ' %q' "${CMD[@]}"
 echo
 echo "Rough budget: ${ZERO_ITERATIONS} checkpoints × ${ZERO_CHECKPOINT_EVERY_UPDATES} updates;"
-echo "  arena ${ZERO_ARENA_GAMES} games every ${ZERO_ARENA_EVERY} checkpoints @ ${ZERO_SIMULATIONS} sims."
+echo "  arena ${ZERO_ARENA_GAMES} games every ${ZERO_ARENA_EVERY} checkpoints @ ${ZERO_SIMULATIONS} sims;"
+echo "  wall cap ${ZERO_TIME_LIMIT_HOURS} h."
 
 if [[ "${ZERO_BASELINE_CONFIRM:-}" != "1" ]]; then
   echo "Dry-run only. Set ZERO_BASELINE_CONFIRM=1 to launch (compute-intensive)."

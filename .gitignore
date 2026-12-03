@@ -25,6 +25,16 @@ syzygy/
 # Downloaded Kaggle weights, reports, and notebook logs
 kaggle_night/
 kaggle_practice/
+tmp_kaggle_baseline_smoke/
+checkpoints_baseline/
+tmp_baseline_smoke_*/
+tmp_baseline_validate_*/
+
+# Staged package copy for Kaggle script push (regenerate via pack script)
+kaggle/zero-baseline-smoke/pkg/
+kaggle/zero-baseline-smoke/src/
+kaggle/zero-baseline-smoke/requirements-repo.txt
+kaggle/zero-baseline-smoke/pyproject.toml
 
 # Training Data
 data/

@@ -91,12 +91,21 @@ Weights are not in git (~40 MB).
 
 <br>
 
+**Baseline (research control)** — standard starts, fresh init, no curriculum:
+
+```bash
+ZERO_BASELINE_CONFIRM=0 bash scripts/kaggle_baseline.sh   # dry-run
+ZERO_BASELINE_CONFIRM=1 bash scripts/kaggle_baseline.sh   # launch
+```
+
+**Run #4 (curriculum experiment)** — gated staircase; do not mix with baseline:
+
 ```bash
 bash scripts/kaggle_overnight.sh
 ```
 
-Short canary first. Overnight only if the mate exam holds.  
-Seed from a known-good Run #2 checkpoint (`weights_iter_1465.pt` or `ZERO_RESUME_FROM`), not a wiped canary.
+Run #4: short canary first; overnight only if the mate exam holds.  
+Seed Run #4 from a known-good Run #2 checkpoint (`weights_iter_1465.pt` or `ZERO_RESUME_FROM`), not a wiped canary. Baseline refuses that seed path.
 
 </details>
 

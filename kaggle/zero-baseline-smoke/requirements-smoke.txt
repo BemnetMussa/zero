@@ -1,0 +1,3 @@
+# Tiny baseline smoke — torch comes from the Kaggle GPU image.
+numpy
+python-chess

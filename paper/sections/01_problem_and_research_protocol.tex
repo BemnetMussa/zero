@@ -1,0 +1,132 @@
+\section{Problem Formulation and Research Protocol}
+\label{sec:problem}
+
+\subsection{Research Objective and Core Question}
+Project \textbf{Zero} studies how far an AlphaZero-style reinforcement learning agent~\cite{silver2017} can learn chess from scratch using only the rules of the game and its own self-play, under severe compute constraints (one consumer laptop GPU for development and one free-tier Kaggle T4 GPU for longer runs).
+
+Unlike large-scale self-play systems that compensate for sparse rewards and noisy exploration with massive simulation volume, Zero operates in a regime where every wasted game carries a significant cost. This motivates our central research question:
+
+\begin{quote}
+\emph{Can an adaptive curriculum improve how efficiently a chess agent learns from its own self-play under limited computation, without human chess data or external game-specific oracles?}
+\end{quote}
+
+\noindent We treat \emph{dataset} (human games), \emph{compute} (cluster scale), and \emph{algorithm} (representation, search, credit assignment, and data distribution) as the three levers of game-playing AI. Because human games are excluded by design and cluster compute is unavailable, algorithmic quality and experimental discipline are our primary levers.
+
+\subsection{Strict Rules-Only Constraints}
+Every training iteration in Zero obeys the hard constraints summarized in Table~\ref{tab:policies}. External endgame tablebases (Syzygy) are restricted exclusively to standalone offline evaluation scripts (e.g., measuring distance-to-zeroing, DTZ, after training) and are never permitted to adjudicate training games or generate training labels.
+
+\begin{table}[H]
+\centering
+\caption{Core research constraints governing all Zero training experiments.}
+\label{tab:policies}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{8.5cm}@{}}
+\toprule
+Rule & Principle & Operational Requirement \\
+\midrule
+P1 & Zero human data \& oracles & No human PGNs, grandmaster games, opening books, or tablebases in training. Learning uses only the bare rules interface (\texttt{reset}, \texttt{legal\_actions}, \texttt{step}, \texttt{is\_terminal}, \texttt{outcome}). \\
+\addlinespace[3pt]
+P2 & Honest representation & Input planes should expose game state honestly without breaking checkpoint compatibility (no silent zero-padding across mismatched architectures). \\
+\addlinespace[3pt]
+P3 & Zero human chess values & No hardcoded material scores ($P{=}1, R{=}5, Q{=}9$) or $\tanh(\text{material})$ adjudications anywhere in training or evaluation. \\
+\addlinespace[3pt]
+P4 & Honest credit assignment & Flat rule-based terminals: checkmate $\pm 1$, natural draws $0$, configurable repetition penalty on the loop initiator, matching MCTS scale. \\
+\addlinespace[3pt]
+P6 & Verify labels locally first & Every label/reward change must pass unit assertions on tiny synthetic games before launching long GPU runs. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\emph{Note on P5 (Curriculum):} The procedural four-tier piece staircase and bidirectional mate-exam gate (originally designated Policy~5) belong strictly to the \emph{curriculum experiment} (\texttt{Run~\#4}), not to the baseline control defined in Section~\ref{sec:control_vs_exp}.
+
+\subsection{Self-Play Learning Loop and Compute Context}
+At a high level, Zero follows the standard AlphaZero self-play loop (Figure~\ref{fig:loop}): the current network guides Monte Carlo Tree Search (MCTS) to play complete games against itself; completed games are converted into $(s, \pi, z)$ training tuples; the network updates its policy and value heads on a sliding replay window; and checkpoints are evaluated separately against frozen prior versions and fixed diagnostic exams.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Stealth,
+    font=\footnotesize,
+    node distance=0.7cm,
+    box/.style={draw=blue!55!black, fill=blue!6, rounded corners=3pt, thick, minimum width=2.45cm, minimum height=1.15cm, inner xsep=6pt, inner ysep=5pt, align=center},
+    evalbox/.style={draw=green!50!black, fill=green!7, rounded corners=3pt, thick, minimum width=5.6cm, minimum height=1.1cm, inner xsep=10pt, inner ysep=6pt, align=center},
+    rulebox/.style={draw=orange!75!black, fill=orange!8, rounded corners=3pt, thick, minimum width=2.15cm, minimum height=0.95cm, inner xsep=6pt, inner ysep=5pt, align=center}
+]
+    \node[rulebox] (rules) {\textbf{Bare Rules}\\{\scriptsize\texttt{python-chess}}};
+    \node[box, right=of rules] (sp) {\textbf{Self-Play}\\{\scriptsize MCTS + latest net}};
+    \node[box, right=of sp] (buf) {\textbf{Replay Buffer}\\{\scriptsize $(s, \pi, z, w)$ window}};
+    \node[box, right=of buf] (tr) {\textbf{Train Step}\\{\scriptsize Policy CE + Value MSE}};
+    \node[box, right=of tr] (ckpt) {\textbf{Checkpoint}\\{\scriptsize Fixed $N$ updates}};
+
+    \node[evalbox, below=1.05cm of tr] (eval) {\textbf{Separate Evaluation}\\{\scriptsize Arena (paired openings, color swap)}\\{\scriptsize Fixed exams (mate, tactics)}};
+
+    \draw[->, thick, orange!75!black] (rules) -- (sp);
+    \draw[->, thick, blue!60!black] (sp) -- (buf);
+    \draw[->, thick, blue!60!black] (buf) -- (tr);
+    \draw[->, thick, blue!60!black] (tr) -- (ckpt);
+
+    % Feedback loop: latest weights back to self-play
+    \draw[->, thick, blue!60!black] (ckpt.north) -- ++(0, 0.72) -| (sp.north);
+    \node[above, font=\scriptsize, blue!55!black] at ($(sp.north)!0.5!(ckpt.north)+(0,0.72)$) {Always generate next games from the latest weights};
+
+    % Offline evaluation arrow (dashed = does not steer baseline training)
+    \draw[->, thick, dashed, green!50!black] (ckpt.south) |- (eval.east);
+    \node[right, font=\scriptsize, green!45!black, align=left] at ($(ckpt.south)+(0.12,-0.65)$) {frozen\\opponent};
+\end{tikzpicture}%
+}
+\caption{Zero's rules-only self-play research loop. In the \emph{baseline control}, evaluation is strictly observational and never alters starting positions or curriculum weights.}
+\label{fig:loop}
+\end{figure}
+
+Table~\ref{tab:compute} contrasts the reference AlphaZero chess configuration with Zero's hardware envelope. This gap explains why simply running the same recipe longer cannot substitute for careful diagnosis of value collapse, repetition loops, and credit assignment.
+
+\begin{table}[H]
+\centering
+\caption{Compute regime comparison: reference AlphaZero chess vs.\ Zero.}
+\label{tab:compute}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lll@{}}
+\toprule
+Dimension & AlphaZero (Silver et al., 2017) & Project Zero (Local / Kaggle) \\
+\midrule
+Training hardware & $\sim$5{,}000 TPUs (self-play) + 64 TPUs (train) & RTX 3050 Ti 4\,GB / 1$\times$ Kaggle T4 \\
+Self-play volume & $\sim$44 million games & Hundreds to low thousands of games \\
+MCTS simulations / move & $800$ & $128$ (baseline \& Run~\#4 target) \\
+Human data / tablebases & None & None (Syzygy offline eval only) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Experimental Protocol: Research Control vs.\ Curriculum Experiment}
+\label{sec:control_vs_exp}
+Following the research reset locked on 2026-12-02, Zero separates its training workflows into two strictly non-overlapping profiles so that curriculum claims can be measured against an unconfounded control (Table~\ref{tab:profiles}).
+
+\begin{table}[H]
+\centering
+\caption{Experimental split between the research control and curriculum experiment.}
+\label{tab:profiles}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{5.8cm}@{}}
+\toprule
+Property & Baseline (Research Control) & Run~\#4 (Curriculum Experiment) \\
+\midrule
+CLI / launcher & \texttt{--train-starts standard} (\texttt{kaggle\_baseline.sh}) & \texttt{--train-starts curriculum} (\texttt{kaggle\_overnight.sh}) \\
+\addlinespace[3pt]
+Initialization & Fresh random init (\texttt{--no-resume}); refuses foreign seeds & Warm-start from verified 13-plane Run~\#2 seed (\texttt{weights\_iter\_1465.pt}) \\
+\addlinespace[3pt]
+Starting positions & $100\%$ standard initial board & Gated 4-tier piece staircase ($3\text{--}4 \to 6\text{--}10 \to 14\text{--}20 \to 32$) \\
+\addlinespace[3pt]
+Exam feedback & Offline logging only; never steers training & Bidirectional mate-exam gate ($\ge 16/20 \times 2$ up; $\le 12/20$ down) \\
+\addlinespace[3pt]
+Checkpoint interval & Fixed optimizer-update window ($64$ steps) & Pipeline iteration (epoch-based) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Evaluation Metric and Scientific Discipline.}
+Training loss alone never establishes playing strength. Checkpoints are evaluated against frozen older versions using color-swapped paired games across diverse openings with identical MCTS simulation budgets. We track wins ($W$), draws ($D$), and losses ($L$), summarized by the score rate:
+\begin{equation}
+\label{eq:score_rate}
+\text{Score Rate} = \frac{W + 0.5\,D}{W + D + L}.
+\end{equation}
+For the baseline control, strength is plotted against \emph{cumulative optimizer updates} (with wall-clock time reported secondarily) so future curriculum interventions can be compared apples-to-apples at matched compute.

@@ -1,0 +1,93 @@
+\section{Curriculum Forgetting and Representation Mismatch (Run~\#3 \texorpdfstring{$\to$}{to} v0.4)}
+\label{sec:forgetting_mismatch}
+
+Run~\#2 demonstrated reliable zero-oracle checkmating ($18\text{--}19/20$) on tiny endings while standard $32$-piece openings remained stuck at $99.5\%$ threefold repetition. The next series of short canary experiments ($\sim 4.4\text{--}4.5\,$h each, intended to fail fast before committing longer compute) attempted to bridge the $3 \to 32$ piece cliff. Instead, they uncovered \emph{two} distinct failure mechanisms---one algorithmic (\textbf{catastrophic forgetting}) and one engineering (\textbf{silent $13 \to 20$ channel zero-padding})---highlighting why controlled ablations matter.
+
+\subsection{Run~\#3 Canary: Mixing All Board Sizes Erased Checkmate Skill}
+To bridge the $3 \to 32$ gap without external oracles, Run~\#3 replaced the binary practice/full split with a four-tier procedural piece staircase (\texttt{practice.py}): Tier~1 ($3\text{--}4$ pieces), Tier~2 ($6\text{--}10$), Tier~3 ($14\text{--}20$), and Tier~4 ($32$-piece standard start), mixed from iteration one at flat weights $20/45/25/10$ alongside the $20$-plane rule-state encoder and full-search loop.
+
+Warm-started from Run~\#2 weights, the short canary collapsed on the fixed $20$-board mate exam at iteration~$1{,}000$ (Figure~\ref{fig:r2_r3_collapse}):
+\begin{itemize}
+    \item \textbf{Mate exam:} plunged from $18\text{--}19/20$ ($V \approx 0.88$) to $\mathbf{1/20}$ (Q~$0/10$, R~$1/10$; mean start $V = 0.025$).
+    \item \textbf{Tier-1 self-play:} mate rate collapsed from $\sim 88\%$ to $\mathbf{4.5\%}$ ($4/88$), while Tier-1 threefold rose from $4.5\%$ to $\mathbf{52.3\%}$ ($46/88$), with $28$ extra-piece losses.
+    \item \textbf{Tier-4 full board:} remained stuck at $\mathbf{91.3\%}$ threefold ($42/46$).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.90\textwidth]{figures/05_r2_vs_r3_collapse.png}
+\caption{Original comparison of Run~\#2 best/end performance against the Run~\#3 mixed-tier canary (reproduced from the project analysis log). Mixing all four board sizes from iteration one alongside the updated training package erased easy-ending checkmating without solving full-board repetition.}
+\label{fig:r2_r3_collapse}
+\end{figure}
+
+This behavior matched the classic signature of \emph{catastrophic forgetting}~\cite{kirkpatrick2017} under a nonstationary training distribution~\cite{sutton2018}: shifting the experience distribution abruptly toward harder middlegame and full-board states overwrote the network's fragile endgame representations. Consistent with easy-to-hard curriculum learning~\cite{bengio2009} and reverse-curriculum expansion~\cite{florensa2017}, the next hypothesis restricted training to easy boards first and expanded only after measured competence.
+
+\subsection{Run~\#4 Canary: Bidirectional Curriculum Gate Held, Skill Still Died}
+Run~\#4 implemented a bidirectional performance gate (\texttt{curriculum\_gate.py}) with explicit thresholds on the $20$-board mate exam:
+\begin{itemize}
+    \item \textbf{Start:} \texttt{max\_tier = 1} ($100\%$ Tier-1 endgames, $3\text{--}4$ pieces).
+    \item \textbf{Unlock up:} $\ge 16/20$ on $2$ consecutive exams raises \texttt{max\_tier} by $1$, keeping a protective slice of easier boards (\{0.35, 0.65\}, \{0.20, 0.30, 0.50\}, \{0.15, 0.25, 0.35, 0.25\}).
+    \item \textbf{Drop down:} $\le 12/20$ lowers \texttt{max\_tier} by $1$ and resets the unlock streak.
+\end{itemize}
+
+Across $70$ iterations ($1{,}466 \to 1{,}535$, $\sim 4.36\,$h, zero game errors), the gate functioned exactly as designed---never unlocking past Tier~1. Yet at iteration~$1{,}500$, the mate exam \emph{still} collapsed to $\mathbf{1/20}$ (Q~$0/10$, R~$1/10$; mean start $V = 0.064$; gate action: \texttt{hold\_floor}), while policy loss climbed steadily from $\sim 0.85$ to $\sim 0.99$ (Figure~\ref{fig:r4_collapse}). Because harder tiers \emph{never entered training}, the mixed-tier schedule alone could not explain the collapse.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/05_r4_tier1_collapse.png}
+\caption{Original Run~\#4 canary diagnostics (reproduced from the project analysis log, $70$ Tier-1-only iterations). Despite holding exclusively on $3\text{--}4$ piece boards, the mate exam collapsed to $1/20$ (matching Run~\#3) as policy loss drifted upward.}
+\label{fig:r4_collapse}
+\end{figure}
+
+\subsection{Root-Cause Discovery: The Silent \texorpdfstring{$13 \to 20$}{13-to-20} Zero-Padding Cliff}
+Audit of the Run~\#2 seed checkpoint (\texttt{weights\_iter\_1465.pt}) refuted the hypothesis that Run~\#3 had overwritten the weights on disk: the stored first-convolution kernel retained shape $(256, 13, 3, 3)$, and recorded kernel exams remained $18/20$ ($V = 0.878$).
+
+The defect lay in the \emph{loader}: when opening a $13$-plane Run~\#2 checkpoint inside the $20$-plane codebase, \texttt{checkpoint.py} silently zero-padded $7$ blank input channels onto the first convolution. Evaluating that exact unmodified checkpoint \emph{with zero gradient updates} revealed an immediate cliff (Figure~\ref{fig:plane_cliff}):
+\begin{itemize}
+    \item \textbf{True $13$-plane load (no train):} $\mathbf{18/20}$ (K+Q $10/11$, K+R $8/9$, $V \approx 0.81\text{--}0.88$).
+    \item \textbf{Zero-padded $20$-plane load (no train):} $\mathbf{6/20}$ (K+Q $4/11$, K+R $2/9$, $V = 0.32$).
+    \item \textbf{After $\sim 35$ canary iters (Run~\#4):} $\mathbf{1/20}$ ($V = 0.064$).
+\end{itemize}
+
+\noindent In addition, evaluating random K+Q/K+R scatters as the mate exam introduced a second measurement artifact (scoring $6/20$ even on healthy weights). Both fixes were shipped into \textbf{v0.4}: \texttt{INPUT\_PLANES} returned to $13$, the zero-pad path was deleted in favor of a strict shape check, seed selection pinned \texttt{weights\_iter\_1465.pt}, and the mate exam returned to the fixed Run~\#2 FEN curriculum (reproducing $18/20$ locally with zero training).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/05_plane_mismatch_cliff.png}
+\caption{Isolating representation mismatch from post-load training drift. (a) Loading the identical Run~\#2 checkpoint in $20$-plane zero-padded code cuts the mate exam from $18/20$ to $6/20$ \emph{before any training}; restoring matching $13$-plane inputs in the v0.4 canary recovers $1/20 \to 10/20$ at iteration~$1{,}500$, yet still drops below the $18/20$ seed. (b) Zero-training drop across both queen and rook mates on the fixed $11/9$ FEN split. \emph{Note:} Run~\#4's $1/20$ exam used the $10/10$ random-scatter ruler before the fixed-FEN ruler was restored for v0.4.}
+\label{fig:plane_cliff}
+\end{figure}
+
+\subsection{The Restored 13-Plane v0.4 Canary: Partial Recovery, Residual Drift}
+Although \texttt{Development journey.md}'s final written entry (2026-11-29) precedes the completed run, three post-run attachment plots archived in the wiki (\texttt{zero-2026-11-29-v41-*.png}) record a $\sim 4.4\,$h tier-1-only canary executed on the restored $13$-plane v0.4 codebase (iterations $1{,}466 \to 1{,}535$; Figure~\ref{fig:v04_canary}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/05_v04_canary_summary.png}
+\caption{Post-fix $13$-plane v0.4 canary summary (reproduced directly from the wiki archive \texttt{zero-2026-11-29-v41-canary-summary.png}; tier-1 only, $\sim 4.4\,$h). Matching the $13$-plane encoder prevented the total $1/20$ collapse seen in Run~\#4, achieving $10/20$ at iteration~$1{,}500$ (Q $5/11$, R $5/9$), but policy loss climbed ($0.84 \to 1.05$) and average start value still fell sharply below the seed's $\approx 0.81$.}
+\label{fig:v04_canary}
+\end{figure}
+
+Table~\ref{tab:canary_matrix} summarizes all four post-Run~\#2 data points. Restoring matching input planes eliminated the catastrophic load-time cliff ($1/20 \to 10/20$), yet even on $100\%$ Tier-1 endgames with matching eyes, policy loss climbed and value confidence dropped sharply ($10/20$, $8$ threefold draws, $1$ fifty-move draw, $1$ insufficient material)---leaving a second unresolved confound: \emph{the Run~\#2 $\to$ v0.4 change also swapped the search/label/replay package} (dropping playout-cap, changing $\gamma=0.99$ to flat targets, changing temperature schedule, and resetting the replay buffer).
+
+\begin{table}[H]
+\centering
+\caption{Comparison of post-Run~\#2 canary outcomes isolating tier mix and input-plane mismatch.}
+\label{tab:canary_matrix}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllrrl@{}}
+\toprule
+Run / Moment & Planes & Schedule & Exam / 20 & Mean Start $V$ & Diagnosed Cause \\
+\midrule
+Run~\#2 @1450 (seed) & $13$ (native) & $2{:}3$ practice/full & $\mathbf{18/20}$ & $0.88$ & Healthy baseline endgame skill \\
+Zero-pad load check & $13 \to 20$ pad & None (0 updates) & $6/20$ & $0.32$ & Immediate channel-mismatch cliff \\
+Run~\#3 canary @1000 & $20$ (padded) & Flat $20/45/25/10$ & $1/20$ & $0.025$ & Plane pad + distribution shock \\
+Run~\#4 canary @1500 & $20$ (padded) & Gate (Tier-1 only) & $1/20$ & $0.064$ & Plane pad + training-package shift \\
+v0.4 canary @1500 & $13$ (matched) & Gate (Tier-1 only) & $10/20$ & $\approx 0.12$ & Load cliff fixed; residual drift remains \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Why This Triggered the Research Reset.}
+Chasing curriculum fixes on top of warm-started weights, shifted training packages, and confounded knobs produced ambiguous evidence. That observation directly motivated the 2026-12-02 reset described in Section~\ref{sec:control_vs_exp}: \emph{establish an unconfounded, fresh-init, standard-start baseline control first}---before claiming any adaptive curriculum improves sample efficiency. Section~6 specifies that baseline control, its local validation, and the open hypothesis tracker.

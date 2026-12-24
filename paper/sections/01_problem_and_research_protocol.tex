@@ -2,15 +2,17 @@
 \label{sec:problem}
 
 \subsection{Research Objective and Core Question}
-Project \textbf{Zero} studies how far an AlphaZero-style reinforcement learning agent~\cite{silver2017} can learn chess from scratch using only the rules of the game and its own self-play, under severe compute constraints (one consumer laptop GPU for development and one free-tier Kaggle T4 GPU for longer runs).
+Project \textbf{Zero} studies how an AlphaZero-style reinforcement learning agent~\cite{silver2017} can learn chess efficiently from scratch using only the rules of the game and its own self-play, under a \emph{limited compute budget}.
 
-Unlike large-scale self-play systems that compensate for sparse rewards and noisy exploration with massive simulation volume, Zero operates in a regime where every wasted game carries a significant cost. This motivates our central research question:
+Large-scale self-play systems demonstrate that rules-only learning can reach superhuman strength, but they do so with enormous simulation volume that masks the cost of weak exploration, noisy labels, and redundant trajectories. Under limited compute, those inefficiencies directly determine whether learning progresses or collapses. This motivates our central research question:
 
 \begin{quote}
-\emph{Can an adaptive curriculum improve how efficiently a chess agent learns from its own self-play under limited computation, without human chess data or external game-specific oracles?}
+\emph{How can principled reinforcement learning choices---in representation, search, credit assignment, and curriculum design---improve the efficiency of rules-only self-play chess under limited compute, without human chess data or external game-specific oracles?}
 \end{quote}
 
-\noindent We treat \emph{dataset} (human games), \emph{compute} (cluster scale), and \emph{algorithm} (representation, search, credit assignment, and data distribution) as the three levers of game-playing AI. Because human games are excluded by design and cluster compute is unavailable, algorithmic quality and experimental discipline are our primary levers.
+\noindent\textbf{Versioning convention.} Because this remains a pre-1.0 research system, all codebase milestones in this paper use honest \texttt{v0.x} numbering (\texttt{v0.1}--\texttt{v0.4}; \texttt{v1.0} is reserved for a validated full-chess baseline). The current codebase is denoted \textbf{\texttt{v0.4}}.\footnote{Historically tagged \texttt{v4.1} in earlier repository commits and wiki logs after experiment run numbers were conflated with release numbers. Standardized here to \texttt{v0.4} with run IDs (\texttt{Run~\#1}--\texttt{\#4}) kept separate.}
+
+\noindent Conceptually, we view game-playing AI through three levers: \emph{dataset} (human demonstrations), \emph{compute} (simulation and training scale), and \emph{algorithm} (how each game and update extracts signal). Because human demonstrations are excluded by design and brute-force compute is treated as a scarce resource, \emph{algorithmic sample and compute efficiency} is our primary focus---not merely as a workaround for small hardware, but as a legitimate reinforcement learning problem in its own right. Specific GPU setups used for individual runs are recorded in the experimental setup sections for reproducibility, without constraining the research framing to any single device.
 
 \subsection{Strict Rules-Only Constraints}
 Every training iteration in Zero obeys the hard constraints summarized in Table~\ref{tab:policies}. External endgame tablebases (Syzygy) are restricted exclusively to standalone offline evaluation scripts (e.g., measuring distance-to-zeroing, DTZ, after training) and are never permitted to adjudicate training games or generate training labels.
@@ -19,7 +21,7 @@ Every training iteration in Zero obeys the hard constraints summarized in Table~
 \centering
 \caption{Core research constraints governing all Zero training experiments.}
 \label{tab:policies}
-\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{8.5cm}@{}}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{8.2cm}@{}}
 \toprule
 Rule & Principle & Operational Requirement \\
 \midrule
@@ -45,53 +47,100 @@ At a high level, Zero follows the standard AlphaZero self-play loop (Figure~\ref
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
-    >=Stealth,
-    font=\footnotesize,
-    node distance=0.7cm,
-    box/.style={draw=blue!55!black, fill=blue!6, rounded corners=3pt, thick, minimum width=2.45cm, minimum height=1.15cm, inner xsep=6pt, inner ysep=5pt, align=center},
-    evalbox/.style={draw=green!50!black, fill=green!7, rounded corners=3pt, thick, minimum width=5.6cm, minimum height=1.1cm, inner xsep=10pt, inner ysep=6pt, align=center},
-    rulebox/.style={draw=orange!75!black, fill=orange!8, rounded corners=3pt, thick, minimum width=2.15cm, minimum height=0.95cm, inner xsep=6pt, inner ysep=5pt, align=center}
+    >=Latex,
+    font=\small,
+    block/.style={
+        draw=black!85,
+        fill=white,
+        line width=0.65pt,
+        minimum width=2.55cm,
+        minimum height=1.22cm,
+        inner xsep=6pt,
+        inner ysep=5pt,
+        align=center
+    },
+    env/.style={
+        draw=black!85,
+        fill=black!5,
+        line width=0.65pt,
+        minimum width=2.30cm,
+        minimum height=1.22cm,
+        inner xsep=6pt,
+        inner ysep=5pt,
+        align=center
+    },
+    eval/.style={
+        draw=black!80,
+        fill=black!3,
+        line width=0.65pt,
+        minimum width=8.2cm,
+        minimum height=1.12cm,
+        inner xsep=10pt,
+        inner ysep=6pt,
+        align=center
+    },
+    flow/.style={->, line width=0.72pt, draw=black!85},
+    obs/.style={->, line width=0.65pt, dashed, draw=black!70},
+    lbl/.style={font=\scriptsize, text=black!85, fill=white, inner sep=1.5pt}
 ]
-    \node[rulebox] (rules) {\textbf{Bare Rules}\\{\scriptsize\texttt{python-chess}}};
-    \node[box, right=of rules] (sp) {\textbf{Self-Play}\\{\scriptsize MCTS + latest net}};
-    \node[box, right=of sp] (buf) {\textbf{Replay Buffer}\\{\scriptsize $(s, \pi, z, w)$ window}};
-    \node[box, right=of buf] (tr) {\textbf{Train Step}\\{\scriptsize Policy CE + Value MSE}};
-    \node[box, right=of tr] (ckpt) {\textbf{Checkpoint}\\{\scriptsize Fixed $N$ updates}};
+    % Main horizontal pipeline (generous gaps so arrow labels breathe)
+    \node[env]   (env)  at (0.0,  0) {Rules Engine\\{\scriptsize\texttt{python-chess}}};
+    \node[block] (sp)   at (3.9,  0) {Self-Play\\{\scriptsize MCTS $(s_t, f_{\theta_k})$}};
+    \node[block] (buf)  at (8.1,  0) {Replay Window\\{\scriptsize sliding buffer}};
+    \node[block] (opt)  at (12.1, 0) {Optimization\\{\scriptsize $\mathcal{L}_p + \mathcal{L}_v$}};
+    \node[block] (ckpt) at (16.0, 0) {Checkpoint\\{\scriptsize $\theta_{k+1}$}};
 
-    \node[evalbox, below=1.05cm of tr] (eval) {\textbf{Separate Evaluation}\\{\scriptsize Arena (paired openings, color swap)}\\{\scriptsize Fixed exams (mate, tactics)}};
+    % Grouping box around online training loop
+    \draw[draw=black!40, line width=0.55pt, densely dashed]
+        (2.15, -0.95) rectangle (17.65, 1.72);
+    \node[anchor=south west, font=\scriptsize\itshape, text=black!65]
+        at (2.15, 1.78) {Training loop (rules-only; no external oracles)};
 
-    \draw[->, thick, orange!75!black] (rules) -- (sp);
-    \draw[->, thick, blue!60!black] (sp) -- (buf);
-    \draw[->, thick, blue!60!black] (buf) -- (tr);
-    \draw[->, thick, blue!60!black] (tr) -- (ckpt);
+    % Forward arrows with crisp non-overlapping math labels
+    \draw[flow] (env)  -- node[above=3pt, lbl] {$s_t, \mathcal{A}_t$} (sp);
+    \draw[flow] (sp)   -- node[above=3pt, lbl] {$(s,\pi,z,w)$} (buf);
+    \draw[flow] (buf)  -- node[above=3pt, lbl] {mini-batch} (opt);
+    \draw[flow] (opt)  -- node[above=3pt, lbl] {$\theta_{k+1}$} (ckpt);
 
-    % Feedback loop: latest weights back to self-play
-    \draw[->, thick, blue!60!black] (ckpt.north) -- ++(0, 0.72) -| (sp.north);
-    \node[above, font=\scriptsize, blue!55!black] at ($(sp.north)!0.5!(ckpt.north)+(0,0.72)$) {Always generate next games from the latest weights};
+    % Parameter feedback arrow cleanly inside top margin of dashed box
+    \draw[flow] (ckpt.north) -- ++(0, 0.55) -| (sp.north);
+    \node[above=2pt, font=\scriptsize, text=black!85]
+        at (9.95, 1.18) {update active self-play policy: $\theta_k \leftarrow \theta_{k+1}$};
 
-    % Offline evaluation arrow (dashed = does not steer baseline training)
-    \draw[->, thick, dashed, green!50!black] (ckpt.south) |- (eval.east);
-    \node[right, font=\scriptsize, green!45!black, align=left] at ($(ckpt.south)+(0.12,-0.65)$) {frozen\\opponent};
+    % Separate evaluation suite outside the training boundary
+    \node[eval] (eval) at (10.1, -2.35) {Separate Evaluation Suite\\{\scriptsize Arena (paired openings, color swap) \enspace$\cdot$\enspace Fixed mate \& tactics exams}};
+
+    % Frozen reference opponent into evaluation
+    \node[font=\scriptsize, text=black!80, align=center] (ref) at (3.9, -2.35) {Frozen reference\\$\theta_{\mathrm{ref}}$};
+    \draw[obs] (ref.east) -- (eval.west);
+
+    % Read-only snapshot export from checkpoint to evaluation
+    \draw[obs] (ckpt.south) |- (eval.east);
+    \node[lbl, anchor=west, align=left] at (16.18, -1.72) {read-only\\snapshot $\theta_{k+1}$};
+
+    % Clarifying baseline note
+    \node[anchor=east, font=\scriptsize\itshape, text=black!60]
+        at (17.65, -3.22) {In the baseline control, evaluation never feeds back into training or start-position sampling.};
 \end{tikzpicture}%
 }
-\caption{Zero's rules-only self-play research loop. In the \emph{baseline control}, evaluation is strictly observational and never alters starting positions or curriculum weights.}
+\caption{Overview of Zero's rules-only self-play and evaluation pipeline. Solid arrows denote the online data and parameter loop inside the dashed training boundary; dashed arrows denote read-only export to an external evaluation suite comparing checkpoint $\theta_{k+1}$ against a frozen reference $\theta_{\mathrm{ref}}$.}
 \label{fig:loop}
 \end{figure}
 
-Table~\ref{tab:compute} contrasts the reference AlphaZero chess configuration with Zero's hardware envelope. This gap explains why simply running the same recipe longer cannot substitute for careful diagnosis of value collapse, repetition loops, and credit assignment.
+Table~\ref{tab:compute} contrasts cluster-scale AlphaZero chess with the limited-compute regime studied in Project Zero. This gap in scale highlights why algorithmic efficiency---better credit assignment, informative search budgets, loop prevention, and principled curricula---matters far more than simply replicating a cluster recipe at smaller scale.
 
 \begin{table}[H]
 \centering
-\caption{Compute regime comparison: reference AlphaZero chess vs.\ Zero.}
+\caption{Compute regime comparison: cluster-scale AlphaZero chess vs.\ Project Zero's limited-compute regime.}
 \label{tab:compute}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lll@{}}
 \toprule
-Dimension & AlphaZero (Silver et al., 2017) & Project Zero (Local / Kaggle) \\
+Dimension & Cluster-Scale Reference (Silver et al., 2017) & Limited-Compute Regime (Project Zero) \\
 \midrule
-Training hardware & $\sim$5{,}000 TPUs (self-play) + 64 TPUs (train) & RTX 3050 Ti 4\,GB / 1$\times$ Kaggle T4 \\
-Self-play volume & $\sim$44 million games & Hundreds to low thousands of games \\
-MCTS simulations / move & $800$ & $128$ (baseline \& Run~\#4 target) \\
+Compute scale & Dedicated TPU cluster ($\sim$5{,}000 self-play + 64 train TPUs) & Constrained GPU budget (commodity / cloud GPUs) \\
+Self-play volume & $\sim$44 million games & Orders of magnitude fewer ($10^{2}$--$10^{4}$ games) \\
+MCTS simulations / move & $800$ & Modest search budget (e.g., $128$ sims) \\
 Human data / tablebases & None & None (Syzygy offline eval only) \\
 \bottomrule
 \end{tabular}%

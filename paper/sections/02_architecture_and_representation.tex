@@ -1,0 +1,203 @@
+\section{Current Architecture and Representation (v0.4)}
+\label{sec:architecture}
+
+This section specifies the exact, live \textbf{v0.4} system implemented in the \texttt{zero} repository. Every dimension, equation, and parameter count is verified directly against the source modules. Where a design choice was motivated by an earlier failure mode (e.g., color skew, dead value units, or mismatched input planes), we summarize the empirical rationale here and defer the full experimental trace to Sections~3--5.
+
+\subsection{State Representation: Side-to-Move Tensor (\texorpdfstring{$13 \times 8 \times 8$}{13x8x8})}
+\label{sec:state_enc}
+Encoding all pieces on a single scalar grid imposes a false ordinal relationship (e.g., treating a king as a multiple of a pawn). Following AlphaZero~\cite{silver2017}, the encoder (\texttt{zero/game/encoder.py}) represents each board position as a binary tensor $s \in \{0, 1\}^{13 \times 8 \times 8}$ from the \emph{side-to-move} (STM) perspective (Table~\ref{tab:planes}).
+
+\begin{table}[H]
+\centering
+\caption{Channel layout of the live v0.4 input tensor ($13 \times 8 \times 8$, \texttt{float32}).}
+\label{tab:planes}
+\begin{tabular}{@{}cll@{}}
+\toprule
+Planes & Content & Encoding \\
+\midrule
+$0\text{--}5$   & Side-to-move pieces & Binary masks: P, N, B, R, Q, K \\
+$6\text{--}11$  & Opponent pieces     & Binary masks: P, N, B, R, Q, K \\
+$12$            & Side-to-move color  & All $1$s if White to move; all $0$s if Black \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{180$^{\circ}$ Perspective Canonicalization.}
+When Black is to move, both the board squares and the move coordinates are rotated $180^{\circ}$ via the bitwise involution
+\begin{equation}
+\label{eq:flip}
+\mathrm{orient}(q) = q \oplus 63 \qquad (\text{mapping } \mathrm{a1} \leftrightarrow \mathrm{h8}),
+\end{equation}
+so the acting player always occupies the lower ranks and pawns advance in the positive rank direction. This removes the redundant need for convolutional filters to relearn mirror-image piece geometry for White and Black separately.
+
+Figure~\ref{fig:color_balance} reports the empirical effect of switching from absolute White/Black planes (v0.1) to STM-flipped planes (v0.2), drawn from the logs recorded in \texttt{Development journey.md}. Under absolute planes, White held a large material-win advantage over Black ($42.0\%$ vs.\ $23.8\%$). Under STM-flipped planes, outcomes balanced across colors (White $35.5\%$, Black $38.7\%$, Draws $25.8\%$).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.94\textwidth]{figures/02_color_balance_stm.png}
+\caption{Self-play color balance before and after introducing $180^{\circ}$ side-to-move (STM) canonicalization. \emph{Caveat on denominators:} panel~(a) reports v0.1 material-win adjudications over $n{=}610$ games (remaining $209$ games are draws, checkmates, or other endings), whereas panel~(b) reports full game outcomes over $n{=}124$ v0.2 games. Despite the differing adjudication mix, the severe White-to-Black skew disappears once both colors share a canonical input perspective.}
+\label{fig:color_balance}
+\end{figure}
+
+\paragraph{Exact-Channel Checkpoint Contract.}
+An intermediate architecture experiment expanded the encoder to $20$ planes by appending repetition, castling, and halfmove-clock planes. While exposing rule state is desirable in principle (Rule~P2) to avoid partial observability, zero-padding $7$ blank channels onto weights trained on $13$ planes caused a severe immediate degradation even before gradient updates. Consequently, v0.4 restores \texttt{INPUT\_PLANES = 13} and enforces an exact first-convolution shape check in \texttt{src/zero/checkpoint.py}: any channel mismatch raises an error instead of silently padding. Full $20$-plane rule-state encoding is deferred to a future major version trained from scratch.
+
+\subsection{Action Space (\texorpdfstring{$73 \times 64 = 4{,}672$}{73x64 = 4672})}
+\texttt{ActionEncoder} (\texttt{src/zero/game/action\_encoder.py}) encodes every legal move (after applying~\eqref{eq:flip} when Black is to move) as a flat index in $\{0, \dots, 4{,}671\}$, structured as $73$ move-type planes over the $64$ origin squares (Table~\ref{tab:actions}). During search, logits for all illegal moves are masked to $-\infty$ prior to softmax so probability mass falls strictly on legal moves.
+
+\begin{table}[H]
+\centering
+\caption{Structure of the $4{,}672$-element AlphaZero-style policy action space.}
+\label{tab:actions}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}ccll@{}}
+\toprule
+Planes & Count & Move Category & Parameterization \\
+\midrule
+$0\text{--}55$  & $56$ & Queen-like slides (incl.\ queen promos) & $8$ compass directions $\times$ distances $1\text{--}7$ \\
+$56\text{--}63$ & $8$  & Knight jumps                            & $8$ standard $(\Delta f, \Delta r)$ offsets \\
+$64\text{--}72$ & $9$  & Underpromotions                         & $3$ directions $\times$ \{N, B, R\} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Dual-Head Residual Network (\texttt{ZeroNet})}
+The function approximator $f_{\theta}(s) = (\ell, v)$ in \texttt{src/zero/model/model.py} shares a convolutional residual trunk feeding separate policy and value heads (Figure~\ref{fig:zeronet}). The live default configuration uses $8$ residual blocks with $256$ hidden channels, totaling \textbf{$10{,}096{,}199$ trainable parameters} (Table~\ref{tab:params}).
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Latex,
+    font=\small,
+    blk/.style={
+        draw=black!85,
+        fill=white,
+        line width=0.65pt,
+        minimum width=2.2cm,
+        minimum height=1.25cm,
+        inner xsep=6pt,
+        inner ysep=5pt,
+        align=center
+    },
+    head/.style={
+        draw=black!85,
+        fill=black!4,
+        line width=0.65pt,
+        minimum width=3.25cm,
+        minimum height=1.08cm,
+        inner xsep=7pt,
+        inner ysep=5pt,
+        align=center
+    },
+    outbox/.style={
+        draw=black!65,
+        fill=white,
+        line width=0.55pt,
+        densely dashed,
+        minimum width=2.45cm,
+        minimum height=0.88cm,
+        inner xsep=5pt,
+        inner ysep=4pt,
+        align=center
+    },
+    flow/.style={->, line width=0.72pt, draw=black!85},
+    lbl/.style={font=\scriptsize, text=black!80}
+]
+    \node[blk, fill=black!5] (in) at (0, 0) {Input Tensor\\{\scriptsize $13 \times 8 \times 8$}};
+    \node[blk] (stem) at (3.25, 0) {Input Block\\{\scriptsize Conv $3{\times}3$, 256}\\{\scriptsize BN + ReLU}};
+    \node[blk, minimum width=2.85cm] (res) at (7.65, 0) {$8 \times$ ResBlock\\{\scriptsize Conv $3{\times}3$-BN-ReLU}\\{\scriptsize Conv $3{\times}3$-BN + skip}};
+
+    \node[head] (ph) at (12.15, 1.22) {Policy Head\\{\scriptsize Conv $1{\times}1 \!\to\! 2$, BN, ReLU}\\{\scriptsize Linear $128 \!\to\! 4{,}672$}};
+    \node[head] (vh) at (12.15, -1.22) {Value Head\\{\scriptsize Conv $1{\times}1 \!\to\! 1$, BN, LeakyReLU}\\{\scriptsize FC $64 \!\to\! 256 \!\to\! 1$, $\tanh$}};
+
+    \node[outbox] (pout) at (16.15, 1.22) {Policy Logits $\ell$\\{\scriptsize $\mathbb{R}^{4672}$ (legal-masked)}};
+    \node[outbox] (vout) at (16.15, -1.22) {Value Estimate $v$\\{\scriptsize $[-1, 1]$ (STM view)}};
+
+    \draw[flow] (in) -- (stem);
+    \draw[flow] (stem) -- node[above=3pt, lbl, fill=white, inner sep=1.5pt] {$256{\times}8{\times}8$} (res);
+
+    \draw[flow] (res.east) -- ++(0.65, 0) |- (ph.west);
+    \draw[flow] (res.east) -- ++(0.65, 0) |- (vh.west);
+
+    \draw[flow] (ph) -- (pout);
+    \draw[flow] (vh) -- (vout);
+
+    % Subtle parameter counts cleanly separated from borders
+    \node[font=\scriptsize, text=black!65] at (3.25, -1.02) {$30{,}464$ params};
+    \node[font=\scriptsize, text=black!65] at (7.65, -1.02) {$9{,}445{,}376$ params};
+    \node[font=\scriptsize, text=black!65] at (12.15, 2.08) {$603{,}204$ params};
+    \node[font=\scriptsize, text=black!65] at (12.15, -2.08) {$17{,}155$ params};
+\end{tikzpicture}%
+}
+\caption{Architecture of \texttt{ZeroNet} (v0.4 default: $8$ residual blocks, $256$ channels, $13$ input planes). All blocks preserve the $8 \times 8$ spatial grid until the flattened head projections. Total trainable parameter count is $10{,}096{,}199$.}
+\label{fig:zeronet}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Exact parameter breakdown for \texttt{ZeroNet(num\_res\_blocks=8, num\_hidden=256, input\_planes=13)}.}
+\label{tab:params}
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+Module & Parameters & Share (\%) & Key Design Note \\
+\midrule
+\texttt{start\_block} & $30{,}464$ & $0.30$ & Strict $13$-channel check on load \\
+\texttt{backbone} ($8\times$ ResBlock) & $9{,}445{,}376$ & $93.55$ & Pre-output skip add, then ReLU \\
+\texttt{policy\_head} & $603{,}204$ & $5.97$ & Raw logits; softmax inside MCTS / loss \\
+\texttt{value\_head} & $17{,}155$ & $0.17$ & \texttt{LeakyReLU(0.01)} + $\tanh$ \\
+\midrule
+\textbf{Total} & $\mathbf{10{,}096{,}199}$ & $\mathbf{100.00}$ & Shared spatial trunk \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Preventing Dead Value Units.}
+Early runs dominated by capped draw labels ($z = 0$) drove a standard \texttt{ReLU} value head into complete inactivity, extinguishing gradients permanently. Replacing both activations in \texttt{value\_head} with \texttt{LeakyReLU(0.01)} preserves a non-zero slope in the negative half-space so recovery remains possible after draw-heavy stretches.
+
+\subsection{Monte Carlo Tree Search (\texttt{src/zero/mcts/search.py})}
+Each move decision executes PUCT-guided MCTS~\cite{silver2017} for a fixed budget of $N_{\mathrm{sim}} = 128$ full simulations per move (no fast playout-cap subsampling or forced-playout pruning on the live v0.4 self-play path). At internal node $s$, the search selects the child action $a$ maximizing:
+\begin{equation}
+\label{eq:puct}
+U(s, a) = -Q(s') + c_{\mathrm{puct}}\, P(s, a)\, \frac{\sqrt{N(s)}}{1 + N(s')}, \qquad c_{\mathrm{puct}} = 1.25,
+\end{equation}
+where $s'$ is the successor state reached via $a$, $N(\cdot)$ denotes visit count, $P(s,a)$ is the masked policy prior, and $Q(s') = W(s') / N(s')$ is the mean backed-up value stored from \emph{the child's} side-to-move perspective---hence the explicit negation $-Q(s')$. Four implementation choices govern efficiency and correctness:
+
+\begin{itemize}
+    \item \textbf{Single-application Dirichlet noise.} In self-play, root priors are mixed once per root node as $P_{\mathrm{root}}(a) = (1-\varepsilon)\,p_a + \varepsilon\,\eta_a$, with $\eta \sim \mathrm{Dir}(\alpha)$, $\alpha = 0.3$, and $\varepsilon = 0.25$. A flag guards against re-mixing noise if a reused subtree is searched again.
+    \item \textbf{Subtree reuse (\texttt{advance\_root}).} After playing a move, the corresponding child becomes the next root, preserving accumulated visits. Sibling subtrees and parent back-pointers are explicitly cleared so discarded branches can be garbage-collected on long runs.
+    \item \textbf{In-tree twofold repetition pruning.} Below the root, reaching any position seen earlier in the game history or search path terminates the leaf immediately with the repetition penalty assigned to the loop initiator (Section~\ref{sec:labels_loss}), stopping wasted visits on trivial cycles.
+    \item \textbf{Smooth temperature schedule.} Self-play samples moves proportionally to $N(s, a)^{1/\tau}$ (computed via float64 log-space softmax to prevent overflow at small $\tau$) with $\tau = 1.0$ for plies $0\text{--}29$, $\tau = 0.35$ for plies $30\text{--}59$, and $\tau = 0.10$ for plies $60+$. Arena and exam evaluations always select deterministically ($\arg\max_a N(s, a)$, no noise).
+\end{itemize}
+
+\subsection{Rule-Based Labels, Loss Objective, and Replay Window}
+\label{sec:labels_loss}
+\paragraph{Flat Rule-Based Terminals (\texttt{labels.py}).}
+Zero uses no material heuristics, no $\gamma$-discount, and no tablebases in training. Every recorded ply of a finished game receives a flat target $z_i$ from its side-to-move perspective:
+\begin{equation}
+\label{eq:targets}
+z_i = \begin{cases}
++1.0 & \text{checkmate win (side to move),} \\
+-1.0 & \text{checkmate loss (side to move),} \\
+-0.20 & \text{3/5-fold repetition, loop initiator ($+0.20$ opponent),} \\
+0.0 & \text{stalemate, insufficient mat., 50/75-move, or 200-ply cap.}
+\end{cases}
+\end{equation}
+Here the \emph{loop initiator} is the side to move in the repeated position, and $-0.20$ is the default configurable penalty (\texttt{ZERO\_REPETITION\_PENALTY}). All completed games remain in the replay buffer.
+
+\paragraph{Sample Weighting and Joint Loss (\texttt{src/zero/train/train.py}).}
+Each recorded decision $i$ in a game of length $T$ carries an importance weight combining an endgame-emphasis ramp with search--prior surprise:
+\begin{equation}
+\label{eq:sample_weight}
+w_i = \Bigl(0.2 + 0.8\,\frac{\mathrm{ply}_i}{\max(T, 1)}\Bigr)\bigl(1 + |v_{\mathrm{prior}, i} - q_{\mathrm{root}, i}|\bigr),
+\end{equation}
+where $v_{\mathrm{prior}, i}$ is the raw network value before search and $q_{\mathrm{root}, i}$ is the post-search root value. Training minimizes the weighted policy cross-entropy (with an entropy regularization term $\beta = 0.01$ to resist premature policy collapse) plus weighted value MSE:
+\begin{equation}
+\label{eq:loss}
+\mathcal{L}(\theta) = \frac{1}{B}\sum_{i=1}^{B} w_i\bigl(\mathrm{CE}(\pi_i, p_i) - \beta H(p_i)\bigr) + \frac{1}{B}\sum_{i=1}^{B} w_i\,(v_i - z_i)^2,
+\end{equation}
+where $\pi_i$ is the normalized MCTS visit distribution over legal moves and $p_i = \mathrm{softmax}(\ell_i)$.
+
+\paragraph{Optimization and Durability.}
+Parameters are optimized with Adam ($\eta_0 = 10^{-3}$, weight decay $10^{-4}$) under a \texttt{CosineAnnealingWarmRestarts} schedule ($\eta_{\min} = 5 \times 10^{-5}$) over a sliding replay window of the $10$ most recent self-play files (explicitly skipping any legacy tensor whose channel count differs from $13$). Two stepping modes share the exact same model and loss: epoch-based windows for the curriculum experiment, and exact fixed optimizer-update windows (\texttt{max\_updates = 64}) for the baseline research control.

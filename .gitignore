@@ -40,3 +40,12 @@ kaggle/zero-baseline-smoke/pyproject.toml
 data/
 *.pt
 *.pth
+
+# LaTeX build artifacts (keep .tex, figures, and compiled main.pdf)
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

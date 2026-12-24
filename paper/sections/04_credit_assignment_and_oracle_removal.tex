@@ -1,0 +1,82 @@
+\section{Credit Assignment and Oracle Removal (Run~\#1 \texorpdfstring{$\to$}{to} Run~\#2)}
+\label{sec:credit_oracle}
+
+Following the failure of uniform practice penalties in v0.3 (Section~\ref{sec:history}), two consecutive overnight experiments tested whether Zero could acquire reliable checkmating skill first \emph{with} tablebase-assisted endgame labels (\textbf{Run~\#1}) and then \emph{without} any external oracle in training (\textbf{Run~\#2}). Together, these runs establish the strongest endgame result in the project so far while isolating the exact mechanism keeping full-board openings trapped in threefold repetition.
+
+\subsection{Run~\#1: Endgame Skill Acquired With an External Oracle}
+Run~\#1 executed $969$ iterations ($7.39\,$h, zero errors; $5$ games/iteration with a $2{:}3$ mix of K+Q/K+R vs.\ K practice games and standard $32$-piece starts; $80$ full simulations with playout-cap subsampling). Across $4{,}845$ completed games:
+\begin{itemize}
+    \item \textbf{First sustained checkmating.} The run produced $1{,}035$ checkmates---$1{,}026$ in $1{,}938$ practice games ($52.9\%$), versus $7/360$ ($1.9\%$) during the Nov~1 naive practice cook. On the fixed $20$-board mate exam, performance moved from $9/20$ (iter~$50$) to $10/20$ (iter~$950$), with mean start value rising from $0.46$ to $0.94$ and average plies-to-mate falling from $10.6$ to $3.6$ (with a transient spike to $21.4$ around iter~$750$).
+    \item \textbf{Asymmetric regression.} K+Q vs.\ K improved sharply ($3/11 \to 8/11$, peaking at $9/11$), whereas K+R vs.\ K \emph{regressed} ($6/9 \to 2/9$).
+    \item \textbf{Draw dominance.} Overall threefold rate remained $72.3\%$ ($3{,}504/4{,}845$): $31.3\%$ in practice ($606/1{,}938$) and $99.7\%$ in normal $32$-piece games ($2{,}898/2{,}907$).
+\end{itemize}
+
+\paragraph{Policy Violation Audit.}
+Inspection of the Run~\#1 training pipeline revealed that Syzygy endgame tablebases were being used to score training positions inside practice games. Although the network generated its own moves, an external solver was writing the ground-truth homework labels---violating Rule~P1 (zero external oracles inside training). Run~\#1 proved the network \emph{could} learn to mate, but not strictly from the rules alone.
+
+\subsection{Run~\#2: Zero-Oracle Training and Initiator Repetition Penalty}
+Run~\#2 resumed from \texttt{weights\_iter\_0969.pt} with an \textbf{emptied replay buffer} (preventing stale Syzygy labels from leaking into updates) and ran iterations $970 \to 1{,}465$ ($496$ iterations, $3.77\,$h, zero errors, zero Syzygy calls in training). Four changes were introduced simultaneously:
+\begin{enumerate}
+    \item \textbf{Oracle removal.} Syzygy was stripped completely from self-play and labeling and quarantined inside \texttt{evaluate/oracle.py} for post-hoc offline DTZ reporting only.
+    \item \textbf{Initiator repetition penalty ($-0.20$).} Threefold and fivefold repetitions were scored $-0.20$ for the \emph{loop initiator} (side to move in the repeated position) and $+0.20$ for the opponent, while stalemate, insufficient material, and $50$-move draws stayed $0.0$. As documented in \texttt{docs/RESEARCH\_REFERENCE.md}, this penalty is \emph{our own experimental hypothesis}---not a result claimed by AlphaZero~\cite{silver2017} (which scores draws $0$) or search-contempt~\cite{joshi2025} (which modifies hybrid opponent search rather than draw labels).
+    \item \textbf{In-tree twofold pruning.} Any repeated position below the root terminated the rollout immediately with the same initiator penalty. This follows the operational precedent of Lc0's \texttt{TwoFoldDraws} flag (which prunes twofolds as $0$), adapted to carry the $-0.20$ loop penalty.
+    \item \textbf{Deeper search.} Full-search budget increased from $80$ to $128$ simulations per move.
+\end{enumerate}
+
+\noindent The $2{:}3$ practice-to-normal game mix was retained, inspired loosely by end-game-first curriculum learning~\cite{west2020}---with the explicit caveat that West et al.\ filter \emph{early-game samples} out of standard games in Racing Kings and Reversi rather than seeding games from endgame positions.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/04_run1_run2_arc.png}
+\caption{Original full Run~\#1 $\to$ Run~\#2 training arc (reproduced from the project analysis log, iterations $1\text{--}1{,}465$). Vertical dashed line at iteration~$969$ marks the switch to zero-oracle training, emptied replay buffer, $128$ simulations, and the $-0.20$ initiator repetition penalty. Note the brief policy-loss jump at the empty-buffer reset followed by steady climb in mate-exam conversion---driven especially by the recovery of K+R vs.\ K ($2/9 \to 8/9$).}
+\label{fig:run1_run2_arc}
+\end{figure}
+
+\subsection{Results: Endgame Mastery Without an Oracle, Openings Unchanged}
+Removing Syzygy did \emph{not} break checkmating; coupled with the initiator repetition penalty and deeper search, endgame performance improved dramatically (Table~\ref{tab:r1_vs_r2} and Figure~\ref{fig:r1_r2_split}):
+\begin{itemize}
+    \item \textbf{Mate exam surge (incl.\ rook recovery).} Conversion rose from $10/20$ (Run~\#1 end) to a peak of $\mathbf{19/20}$ at iteration~$1{,}400$ ($18/20$ at iter~$1{,}450$; avg $V \approx 0.88$). Crucially, K+R vs.\ K recovered from $2/9$ to $\mathbf{8/9}$ from iteration~$1{,}250$ onward, while K+Q peaked at $11/11$ ($10/11$ at end).
+    \item \textbf{Practice loop collapse.} Inside the cook, practice checkmate rate jumped from $52.9\%$ to $\mathbf{88.2\%}$ ($876/993$), while practice threefold draws plunged from $31.3\%$ to $\mathbf{4.5\%}$ ($45/993$).
+    \item \textbf{Opening games untouched.} Full $32$-piece starting games stayed locked in repetition: $1{,}482/1{,}490$ ($\mathbf{99.5\%}$) ended in threefold draw, with only $8$ checkmates ($0.5\%$---all $\le 29$ plies, and $3/8 \le 8$ plies).
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Quantitative comparison between Run~\#1 (Syzygy-labeled) and Run~\#2 (rules-only, $-0.20$ initiator penalty).}
+\label{tab:r1_vs_r2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+Metric & Run~\#1 (iters 1--969) & Run~\#2 (iters 970--1{,}465) & Interpretation \\
+\midrule
+Training oracle & Syzygy (violated P1) & \textbf{None} (rules-only) & Validated rules-only signal \\
+Simulations (full search) & $80$ & $128$ & Deeper tactical horizon \\
+Mate exam (overall / 20) & $10/20$ (end) & \textbf{19/20} peak ($18/20$ @1450) & Strong endgame retention \\
+\quad K+Q / K+R split & $8/11$ \enspace / \enspace $2/9$ & $10\text{--}11/11$ \enspace / \enspace $\mathbf{8/9}$ & Rook mate fully recovered \\
+Practice checkmates & $1{,}026/1{,}938$ ($52.9\%$) & $\mathbf{876/993}$ ($88.2\%$) & Sharp conversion gain \\
+Practice threefold rate & $606/1{,}938$ ($31.3\%$) & $\mathbf{45/993}$ ($4.5\%$) & Penalty killed ending loops \\
+Normal-start threefold rate & $2{,}898/2{,}907$ ($99.7\%$) & $1{,}482/1{,}490$ ($99.5\%$) & Opening shrug persisted \\
+Normal-start checkmates & $9/2{,}907$ ($0.3\%$) & $8/1{,}490$ ($0.5\%$) & Rare short miniatures only \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/04_practice_vs_normal_threefold.png}
+\caption{Divergent effect of Run~\#2's zero-oracle rules and $-0.20$ repetition penalty. On $3$-piece endgame practice boards, threefold draws collapsed ($31.3\% \to 4.5\%$) and checkmates jumped ($52.9\% \to 88.2\%$). On standard $32$-piece starts, repetition remained essentially total ($99.5\%$).}
+\label{fig:r1_r2_split}
+\end{figure}
+
+\subsection{Why Full-Board Games Still Collapsed to Threefold}
+Code-level auditing of Run~\#2 identified four compounding mechanisms explaining why $1{,}482$ of $1{,}490$ normal games repeated early:
+\begin{enumerate}
+    \item \textbf{Quiet shallow search.} Only $25\%$ of normal turns received $128$ noisy simulations; the remaining $75\%$ ran $16$-sim quiet playout-cap searches, producing low-diversity opening lines between identical copies of the same network.
+    \item \textbf{Near-constant loop labels.} The $1{,}482$ threefolds ended at median $32$ plies (mean $30.6$), with \emph{zero} normal games reaching $80$ plies. Discounted targets ($\pm 0.20 \cdot 0.99^{k}$) assigned roughly flat $\pm 0.15\text{--}0.20$ labels across opening positions regardless of captures, pawn breaks, or piece activity.
+    \item \textbf{The ply-30 greedy cage.} Switching from visit-sampling to greedy $\arg\max$ at ply~$30$ under a flat value function locked both copies of the network into reversible shuffles, triggering threefold by ply~$32$.
+    \item \textbf{The $3 \to 32$ piece cliff and blind logging.} Training jumped directly from $3$-piece endings to full $32$-piece starts with zero intermediate middlegame positions ($6\text{--}20$ pieces), and Run~\#2 logs omitted captures, pawn pushes, piece counts, and PGN dumps---preventing inspection of whether any real progress preceded the loop.
+\end{enumerate}
+
+\paragraph{Bridge to Section~5.}
+Run~\#2 solved the endgame without an oracle ($18\text{--}19/20$), leaving a clear hypothesis: bridge the $3 \to 32$ gap and remove the shallow-search/ply-30 cage. Section~5 documents what happened when those changes were tested---exposing both \emph{catastrophic forgetting} and a subtle \emph{representation-mismatch bug} that masqueraded as algorithmic failure.

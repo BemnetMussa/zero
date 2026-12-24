@@ -1,0 +1,149 @@
+\section{Baseline Control, Validation, and Next Experiments}
+\label{sec:baseline_next}
+
+Sections~3--5 showed that evaluating curriculum changes on top of warm-started weights, shifted training packages, and confounded knobs yields ambiguous conclusions. This final section locks the specification of our unconfounded \textbf{standard-start baseline control (\texttt{B0})}, reports its completed verification checks, and tracks the open hypotheses that govern the path toward a genuine \texttt{v1.0} system.
+
+\subsection{Baseline Control Specification (\texttt{B0})}
+The baseline profile enforces strict isolation from all curriculum mechanisms (\texttt{baseline\_cook.sh} locally; \texttt{kaggle\_baseline.sh} for remote GPU sessions). Both launchers stay dry-runs unless \texttt{ZERO\_BASELINE\_CONFIRM=1} is set, and both refuse foreign seed variables (\texttt{ZERO\_RESUME\_FROM} / \texttt{ZERO\_SEED\_WEIGHTS}).
+
+\begin{table}[H]
+\centering
+\caption{Locked configuration for the \texttt{B0} standard-start research control (matched across local and remote launchers).}
+\label{tab:baseline_knobs}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lll@{}}
+\toprule
+Parameter / Rule & Locked Value & Purpose \\
+\midrule
+\texttt{{-}{-}train-starts} & \texttt{standard} & $100\%$ normal initial board; no Tiers~$1\text{--}3$ \\
+Initialization & Fresh (\texttt{{-}{-}no-resume}) & Zero warm-start; empty replay buffer \\
+Curriculum / gate & OFF (\texttt{{-}{-}no-curriculum-gate}) & Exam never steers starting distribution \\
+\texttt{{-}{-}mate-exam-every} & $0$ & Offline evaluation only (post-hoc) \\
+\texttt{{-}{-}checkpoint-every-updates} & $64$ (exact) & Uniform compute axis across runs \\
+\texttt{{-}{-}simulations} & $128$ & Identical budget for self-play and arena \\
+\texttt{{-}{-}games} / window & $8$ & Self-play volume per checkpoint window \\
+\texttt{{-}{-}batch-size} / \texttt{{-}{-}epochs} & $256$ / $40$ & \texttt{epochs} paces LR only under \texttt{max\_updates} \\
+\texttt{{-}{-}arena-games} / \texttt{{-}{-}arena-every} & $40$ / $10$ & $2\times$ full $10$-line color-paired suite every $640$ updates \\
+\texttt{{-}{-}keep-checkpoints} & $40$ & Retain historical curve and frozen opponents \\
+\texttt{{-}{-}iterations} & $200$ (soft cap) & Up to $12{,}800$ cumulative updates \\
+Wall-clock envelope & $24\,$h total ($8\,$h/session remote) & Resumes only from own checkpoints \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Why Optimizer Updates Define the Compute Axis.}
+Under variable game lengths, counting iterations or wall-clock hours conflates hardware throughput with learning efficiency. Checkpointing after \emph{exactly} $64$ \texttt{optimizer.step()} calls (\texttt{cumulative\_optimizer\_steps} logged in every checkpoint and \texttt{baseline\_eval} record) allows future curriculum interventions to be compared directly against \texttt{B0} at matched gradient updates, with wall-clock time reported secondarily.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Latex,
+    font=\small,
+    stage/.style={
+        draw=black!85,
+        fill=white,
+        line width=0.65pt,
+        minimum width=3.55cm,
+        minimum height=1.35cm,
+        inner xsep=8pt,
+        inner ysep=6pt,
+        align=center
+    },
+    curr/.style={
+        draw=black!85,
+        fill=black!6,
+        line width=0.8pt,
+        minimum width=3.55cm,
+        minimum height=1.35cm,
+        inner xsep=8pt,
+        inner ysep=6pt,
+        align=center
+    },
+    flow/.style={->, line width=0.72pt, draw=black!85},
+    lbl/.style={font=\scriptsize, text=black!75, align=center}
+]
+    \node[curr]  (b0)   at (0.0,  0) {\textbf{Stage 1: Control (\texttt{B0})}\\{\scriptsize $100\%$ standard starts}\\{\scriptsize fresh init, $64$-step windows}};
+    \node[stage] (diag) at (5.3,  0) {\textbf{Stage 2: Diagnose}\\{\scriptsize score rate vs.\ updates}\\{\scriptsize endings, policy, value sign}};
+    \node[stage] (exp)  at (10.8, 0) {\textbf{Stage 3: Ablations}\\{\scriptsize adaptive curriculum / penalty}\\{\scriptsize one change vs.\ \texttt{B0}}};
+    \node[stage] (v1)   at (16.1, 0) {\textbf{Milestone: \texttt{v1.0}}\\{\scriptsize sustained strength gain}\\{\scriptsize no opening draw collapse}};
+
+    \draw[flow] (b0)   -- node[above=3pt, lbl] {curve} (diag);
+    \draw[flow] (diag) -- node[above=3pt, lbl] {bottle-\\neck} (exp);
+    \draw[flow] (exp)  -- node[above=3pt, lbl] {verified\\win} (v1);
+
+    % Bottom status bracket annotations
+    \node[font=\scriptsize\itshape, text=black!70, below=4pt of b0]   {next run (ready, not launched)};
+    \node[font=\scriptsize\itshape, text=black!55, below=4pt of diag] {planned};
+    \node[font=\scriptsize\itshape, text=black!55, below=4pt of exp]  {planned};
+    \node[font=\scriptsize\itshape, text=black!55, below=4pt of v1]   {not yet reached};
+\end{tikzpicture}%
+}
+\caption{Research execution roadmap from the \texttt{B0} standard-start control to the \texttt{v1.0} milestone. Each subsequent algorithmic change is evaluated against \texttt{B0} under identical update intervals and paired-opening arena settings.}
+\label{fig:roadmap}
+\end{figure}
+
+\subsection{Pre-Launch Verification and Current Status}
+Before committing long GPU runs to \texttt{B0}, the baseline code path was verified locally via the unit suite and a dedicated $3$-window validation harness (\texttt{scripts/baseline\_validate\_windows.py}; report saved at \texttt{tmp\_baseline\_validate\_20261202\_094644/validate\_report.json}). All \textbf{9/9} automated invariants passed in $46.23\,$s (Table~\ref{tab:validation}).
+
+\begin{table}[H]
+\centering
+\caption{Verification results for the \texttt{B0} baseline profile (\texttt{validate\_report.json} and \texttt{pytest}).}
+\label{tab:validation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lll@{}}
+\toprule
+Check / Invariant & Observed Result & Status \\
+\midrule
+Repository unit tests (\texttt{tests/}) & $94$ passed (\texttt{PYTHONPATH=src pytest}) & PASS \\
+Optimizer updates per window & Exactly $64$, $64$, $64$ (cumulative $64 / 128 / 192$) & PASS \\
+Starting positions & $100\%$ \texttt{STARTING\_FEN} (all tier $4$) & PASS \\
+Curriculum weights \& gate & \texttt{curriculum\_weights: null}; zero steering events & PASS \\
+Arena cadence ($8$ sims, $4$ games, every $2$) & Executed only at window $2$ ($2$W--$0$D--$2$L, score $0.50$) & PASS \\
+Frozen opponent integrity & \texttt{champion\_weights.pt} SHA-256 unchanged during eval & PASS \\
+Peak CUDA memory (validation run) & $368.9\,$MiB (runtime: $46.23\,$s on dev laptop GPU) & PASS \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Honest Status of Full Runs and Minor Observations.}
+\begin{itemize}
+    \item \textbf{Full \texttt{B0} baseline not yet launched.} An initial local full cook (\texttt{checkpoints\_baseline/}) was stopped during window~$1$ self-play (logs retained; no checkpoint written).
+    \item \textbf{Remote CLI smoke note.} The archived log \texttt{zero-baseline-smoke.log} records an early packaging failure (missing bundled \texttt{src/} under \texttt{/kaggle/src}), addressed by switching the smoke bundle to \texttt{pkg/zero} via the pack script (\texttt{pack\_kaggle\_baseline\_smoke.sh}; see \texttt{kaggle/README.md}).
+    \item \textbf{Cosmetic log artifact.} With the gate disabled, the startup banner still prints the legacy default weight map \texttt{\{1:\,0.2, 2:\,0.45, 3:\,0.25, 4:\,0.1\}}, though sampling ignores it completely (\texttt{curriculum\_weights: null}; all games start from \texttt{STARTING\_FEN}).
+    \item \textbf{Repository cleanup backlog.} Legacy weights in \texttt{models/} still carry a pre-rename filename prefix while current defaults expect \texttt{zero\_*}; \texttt{web/}, \texttt{zero/serve/}, and \texttt{zero/eval/} remain empty placeholders.
+\end{itemize}
+
+\subsection{Open Hypothesis Tracker and Criteria for \texttt{v1.0}}
+Table~\ref{tab:hypotheses} consolidates every open research question carried forward from Sections~3--5 into testable, single-variable hypotheses.
+
+\begin{table}[H]
+\centering
+\caption{Active hypothesis tracker governing post-\texttt{B0} experiments.}
+\label{tab:hypotheses}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}c>{\raggedright\arraybackslash}p{4.6cm}l>{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+ID & Hypothesis / Question & Status & Controlled Test \& Criterion \\
+\midrule
+H1 & What learning curve does fresh standard-start self-play (\texttt{B0}) achieve? & Open (next) & Run full \texttt{B0} ($8\times 128$ sims, $64$-step windows, arena $40$ every $10$); plot score rate \& ending mix vs.\ updates. \\
+\addlinespace[3pt]
+H2 & What caused residual drift ($18/20 \to 10/20$) in the $13$-plane v0.4 canary? & Open & Isolate Run~\#2 vs.\ v0.4 package diffs (playout-cap, $\gamma{=}0.99$ vs.\ flat, temperature, buffer reset) one change at a time. \\
+\addlinespace[3pt]
+H3 & Does $-0.20$ initiator repetition penalty help or distort \emph{opening} play? & Open (post-\texttt{B0}) & Compare $0.0$ (pure AlphaZero) vs.\ $-0.20$ from identical fresh init under \texttt{B0}'s eval harness. \\
+\addlinespace[3pt]
+H4 & Does an adaptive curriculum beat \texttt{B0} in strength per optimizer update? & Core RQ & Compare gated/adaptive curriculum against \texttt{B0} using identical arena settings and matched update budgets. \\
+\addlinespace[3pt]
+H5 & Do $20$-plane rule-state inputs improve draw avoidance when trained from scratch? & Deferred & Fresh-init $20$-plane ablation vs.\ $13$-plane \texttt{B0} (strictly no $13 \to 20$ zero-padding). \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Definition of the \texttt{v1.0} Milestone.}
+Zero advances from \texttt{v0.x} to \texttt{v1.0} \emph{only} when a single, reproducible, rules-only configuration (no human games, no training-time tablebases, no hardcoded material heuristics) demonstrates: (i) statistically meaningful score-rate improvement over frozen earlier checkpoints in the paired-opening arena, (ii) non-degenerate full-game terminations (moving clearly beyond the $\sim 99\%$ opening threefold lock), and (iii) verified consistency across fixed tactical and endgame exams.
+
+\paragraph{Living-Document Workflow.}
+As \texttt{B0} and subsequent controlled ablations produce checkpoints and evaluation logs, new results, failure analyses, and generated plots will be appended here section by section---updating the hypothesis tracker directly from measured evidence.

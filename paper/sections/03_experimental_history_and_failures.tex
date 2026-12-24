@@ -1,0 +1,83 @@
+\section{Early Experimental History and Failure Modes (v0.1--v0.3)}
+\label{sec:history}
+
+Before arriving at the live v0.4 specification (Section~\ref{sec:architecture}) and the strict rules-only policies (Table~\ref{tab:policies}), Zero progressed through three early experimental phases. Rather than discarding failed runs, this section documents their quantitative diagnostics because every subsequent design decision traces directly to a failure mode observed in these logs. All numbers come from \texttt{Development journey.md} and the saved report \texttt{benchmark\_zero\_v0.3.json}.
+
+\subsection{v0.1: Loop Bugs, Dead Value Heads, and Arena Evaluation Flaws}
+The initial v0.1 prototype ($5$ residual blocks, absolute White/Black planes, $40$ self-play simulations) established an end-to-end training loop but surfaced five concrete bugs and bottlenecks:
+\begin{enumerate}
+    \item \textbf{Deterministic self-play copies.} Greedy move selection caused self-play to repeat the same $33$-move draw. Adding root Dirichlet noise and opening move sampling restored trajectory diversity.
+    \item \textbf{Dead \texttt{ReLU} value head.} Because early games reached the $150$-ply cap labeled as $z = 0$ ($\approx 8{,}200$ of $10{,}000$ positions), a standard \texttt{ReLU} value head collapsed to constant zero with dead gradients. Resetting the head dropped value MSE from $0.46$ to $0.017$, motivating the switch to \texttt{LeakyReLU(0.01)}.
+    \item \textbf{Search sign inversion and missing repetition checks.} Storing values from the child's side-to-move perspective without negating them at the parent caused MCTS to prefer moves that benefited the opponent. Simultaneously, omitting threefold checks inside the tree let search walk blindly into drawn loops. Both were fixed prior to the long v0.1 audit.
+    \item \textbf{Clone games in the arena gate.} With deterministic greedy arena evaluation and only $5$ openings, games $11\text{--}20$ were exact copies of games $1\text{--}10$, and $59.7\%$ of $1{,}122$ arena games ended in identical threefold draws, locking the promotion ladder at $50\%$. Expanding to $10$ paired openings ($20$ unique color-swapped games) and increasing arena search depth eliminated duplicate games and restored meaningful promotion variance (e.g., $4$ promotions across $\sim 31$ post-fix arenas, iterations $75\text{--}105$).
+    \item \textbf{Policy plateau and color skew.} Across $610$ self-play games ($136$ iterations), White won material adjudication in $42.0\%$ ($256$) versus Black's $23.8\%$ ($145$), while policy cross-entropy stalled in the $2.05\text{--}2.12$ band despite six additional hours of compute.
+\end{enumerate}
+
+\paragraph{Temporary Scaffolding (Removed Later).}
+To protect the early value head from drowning in draw labels, v0.1 and v0.2 temporarily stopped games whenever one side held a $\ge 7$-pawn lead for $6$ half-moves, assigning $z = \tanh(\text{material}/6)$. While effective at reducing average game length ($119.6 \to 59.5$ plies), this violated strict rules-only learning (Rule~P3) and shifted the reward toward grabbing material rather than delivering checkmate.
+
+\subsection{v0.2: Perspective Encoding Balances Colors, but Mates Remain Rare}
+Version v0.2 upgraded the network to $8$ residual blocks ($\approx 10.1\text{M}$ parameters), introduced $180^{\circ}$ STM perspective encoding (Section~\ref{sec:state_enc}), increased search depth ($80$ self-play / $100$ arena sims), added cosine LR decay, and halved arena points for material/cap wins relative to checkmates.
+
+Across its first long run (iterations $2\text{--}24$, $\sim 4\text{h}40$, later halted at Gen~6 / iteration~$28$; note that two concurrent pipeline processes overlapped during iterations $3\text{--}6$, so duplicate arena rows were deduplicated), STM canonicalization eliminated the color skew (Figure~\ref{fig:color_balance}), and policy loss edged just below the v0.1 plateau ($2.08 \to 2.057$). However, halving material-stop points failed to induce checkmates (Figure~\ref{fig:v02_endings}): out of $443$ arena games, only $10$ ($2.3\%$) ended in checkmate, while $225$ ($50.8\%$) ended in threefold repetition and $156$ ($35.2\%$) ended via the material stop.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/03_v02_endings_and_elo.png}
+\caption{Original v0.2 arena outcome distribution and internal ladder progression (reproduced from the project analysis log, $n{=}443$ deduplicated arena games). Internal Elo reflects sequential promotion steps only and is not comparable to external human or engine ratings. Despite stronger move priors, checkmates remained rare ($10/443 = 2.3\%$).}
+\label{fig:v02_endings}
+\end{figure}
+
+\subsection{v0.3: Search-Efficiency Experiments and the ``Equal-Draw Shrug''}
+To address the gap between cluster-scale simulation volume and limited compute, v0.3 introduced a fixed $50$-position tactical benchmark (\texttt{benchmark.py}: $10$ each of mate-in-1, mate-in-2, hanging piece, fork/pin, and endgame conversion) alongside three algorithmic interventions adapted from KataGo~\cite{wu2019} and late-game weighting~\cite{bjornsson2023}:
+\begin{itemize}
+    \item \textbf{Playout-cap randomization:} $25\%$ of turns executed a full $80$-sim noisy search (saved for training); $75\%$ ran a fast $16$-sim quiet search (not saved).
+    \item \textbf{Forced playouts and policy target pruning:} removing visit counts from exploratory noise moves whose post-search $Q$ failed to rival the top candidate.
+    \item \textbf{Material-gated draw penalty:} scoring threefold repetitions as $-0.35$ \emph{only} when repeating while ahead by $\ge 3$ pawns (otherwise $0.0$), combined with \textsc{late} $\times$ surprise sample weighting.
+\end{itemize}
+
+\noindent\textbf{Throughput Gain vs.\ Value Collapse.}
+Playout-cap randomization delivered a dramatic wall-clock speedup, completing $200$ iterations ($1{,}000$ games) in $2\text{h}08\text{m}$ ($\sim 10\,\text{s/game}$ vs.\ $\sim 3\,\text{min/game}$ in v0.2). Yet \textbf{$987$ of $1{,}000$ games} terminated in threefold repetition (only $10$ checkmates), typically around moves $10\text{--}20$ while material was still equal. Because the draw penalty fired only when a side was $\ge 3$ pawns ahead, equal opening repetitions still received $z = 0.0$. Figure~\ref{fig:v03_bench} plots the exact post-run evaluation from \texttt{benchmark\_zero\_v0.3.json}: although raw policy and MCTS improved slightly over Gen~6 ($1 \to 4$ and $1 \to 6$ out of $50$), value-sign accuracy \emph{collapsed} from $21/50$ to $\mathbf{3/50}$ (mean $V = -0.064$, median $-0.070$; $47/50$ winning positions predicted negative).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/03_v03_benchmark_collapse.png}
+\caption{Exact $50$-position tactical benchmark after the v0.3 playout-cap run ($1{,}000$ games, $987$ threefold draws; data: \texttt{kaggle\_night/benchmark\_zero\_v0.3.json}). (a) Category breakdown across raw policy ($P$), $80$-sim MCTS, and value-sign accuracy ($V > 0$). (b) Distribution of predicted values across $50$ strictly winning positions: $47/50$ fell below $V = 0$ (mean $-0.064$).}
+\label{fig:v03_bench}
+\end{figure}
+
+\subsection{Naive Endgame Practice: Why Painting the Whole Game Fails}
+The next hypothesis attempted to teach finishing directly by starting $50\%$ of games from random K+Q or K+R vs.\ K positions (material stop disabled), while grading \emph{every} non-mate outcome in those practice games as $-0.35$ for the strong side across the entire game trajectory. Across $180$ iterations ($360$ practice games), the agent never solved the fixed $20$-board mate exam (Figure~\ref{fig:v03_practice}):
+\begin{itemize}
+    \item \textbf{Corrupted credit assignment.} Assigning $-0.35$ uniformly to every ply of a failed winning endgame taught the value head that being a queen up predicts a negative outcome. Mean exam value plunged from $-0.03$ (iter~$0$) to $\mathbf{-0.31}$ (iter~$100$) with $0/20$ mates at every checkpoint.
+    \item \textbf{Extra-piece sacrifice loop.} Of $360$ practice games, $310$ ($86.1\%$) ended in threefold draws, $39$ ($10.8\%$) ended in \texttt{INSUFFICIENT\_MATERIAL} (e.g., $2$-ply lines placing the queen adjacent to the enemy king to be captured immediately), and only $7$ ($1.9\%$) ended in checkmate---all from trivially short starting positions (shortest: $1$ ply, already mate-in-one).
+    \item \textbf{Unchanged full games.} Starting from the initial position, $519/540$ normal games ($96.1\%$) still ended in early threefold repetition ($1$ checkmate).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/03_v03_practice_failures.png}
+\caption{Diagnostics from the naive endgame-practice experiment (Nov~1 run, $180$ iterations). (a) Mean start value predicted by the net on the fixed $20$-board K+Q / K+R mate exam; mate count stayed $0/20$ throughout while $V$ drifted toward the $-0.35$ failed-practice penalty. (b) Breakdown of the $360$ practice games.}
+\label{fig:v03_practice}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Summary progression of early experimental runs prior to the rules-only reset (Run~\#1/\#2).}
+\label{tab:early_runs}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrl@{}}
+\toprule
+Phase & Key Intervention & Policy ($P$) & MCTS & Value Sign ($V>0$) & Primary Lesson / Failure Mode \\
+\midrule
+v0.1 & $5$-block net, absolute planes, $40$ sims & --- & --- & --- & Color skew ($42\%$ vs.\ $24\%$); arena clones \\
+v0.2 (Gen~6) & $8$-block net, STM flip, $80/100$ sims & $1/50$ & $1/50$ & $21/50$ & Balanced colors; $2.3\%$ mate rate \\
+v0.3 (Night) & Playout cap ($80/16$), $-0.35$ if $\ge{+}3$ & $4/50$ & $6/50$ & $3/50$ & $987/1000$ equal draws $\to$ value collapse \\
+v0.3 (Practice) & $50\%$ K+Q/R starts, $-0.35$ full tape & \multicolumn{3}{c}{Mate exam: $0/20$ (all iters)} & Uniform penalty $\to$ ``queen up = losing'' \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Takeaway.}
+Table~\ref{tab:early_runs} isolates two structural flaws that motivated the policy reset in Section~\ref{sec:problem}: (i) \emph{human-value heuristics} (material stops, $+3$-pawn draw gates) distort incentives without solving conversion, and (ii) \emph{throughput tricks without honest draw/terminal credit assignment} merely accelerate convergence to degenerate draw loops. Section~4 examines how stripping external oracles and fixing repetition credit assignment transformed endgame learning---and why the full opening remained unsolved.

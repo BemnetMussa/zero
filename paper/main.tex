@@ -1,4 +1,5 @@
 \documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath,amssymb}
 \usepackage{array}
@@ -26,25 +27,64 @@
 \maketitle
 
 \begin{abstract}
-This living research paper documents the design, experimental protocol, failure-mode diagnostics, and controlled findings of \textbf{Zero}, an AlphaZero-style chess agent trained strictly from the rules of chess and self-play under single-GPU compute constraints---with zero human games, zero opening books, and zero external game-specific oracles inside the training loop. Every claim, number, and architectural decision in this paper is tied to reproducible code in the \texttt{zero} repository, fixed offline evaluation suites, and logged training runs rather than intuition alone. We build this document section by section to organize hypotheses and experimental evidence rigorously. At the current stage of the research program, our immediate priority is completing a clean, curriculum-free standard-start self-play baseline (the \emph{research control}) before evaluating adaptive or gated curricula (the \emph{curriculum experiment}).
+This living research paper documents the design, experimental protocol, failure-mode diagnostics, and controlled findings of \textbf{Zero}, an AlphaZero-style chess agent trained strictly from the rules of chess and self-play under \emph{limited compute}---with zero human games, zero opening books, and zero external game-specific oracles inside the training loop. Rather than relying on massive cluster-scale simulation volume to average out noisy exploration and sparse rewards, this work studies principled reinforcement learning choices (representation, search, credit assignment, and data distribution) that improve the efficiency of rules-only self-play per unit of compute. Every claim, metric, and architectural choice is grounded in reproducible code in the \texttt{zero} repository, fixed offline evaluation suites, and logged training runs. We build this paper section by section to organize hypotheses and evidence rigorously; at the current stage, our immediate priority is establishing a clean, curriculum-free standard-start self-play baseline (the \emph{research control}) before evaluating adaptive or gated curricula (the \emph{curriculum experiment}).
 \end{abstract}
 
 \tableofcontents
 \newpage
 
 \input{sections/01_problem_and_research_protocol}
-% Planned sections — written and verified one by one:
-% \input{sections/02_architecture_and_representation}
-% \input{sections/03_experimental_history_and_failures}
-% \input{sections/04_credit_assignment_and_oracle_removal}
-% \input{sections/05_curriculum_forgetting_and_plane_mismatch}
-% \input{sections/06_baseline_control_and_next_experiments}
+\input{sections/02_architecture_and_representation}
+\input{sections/03_experimental_history_and_failures}
+\input{sections/04_credit_assignment_and_oracle_removal}
+\input{sections/05_curriculum_forgetting_and_plane_mismatch}
+\input{sections/06_baseline_control_and_next_experiments}
 
 \begin{thebibliography}{9}
 \bibitem{silver2017}
 D.~Silver, T.~Hubert, J.~Schrittwieser, I.~Antonoglou, M.~Lai, A.~Guez, M.~Lanctot, L.~Sifre, D.~Kumaran, T.~Graepel, T.~Lillicrap, K.~Simonyan, and D.~Hassabis.
 Mastering chess and shogi by self-play with a general reinforcement learning algorithm.
 \emph{arXiv preprint arXiv:1712.01815}, 2017. (Published in \emph{Science} 362(6419), 1140--1144, 2018.)
+
+\bibitem{wu2019}
+D.~J.~Wu.
+Accelerating self-play learning in Go.
+\emph{arXiv preprint arXiv:1902.10565}, 2019.
+
+\bibitem{bjornsson2023}
+Y.~Bj\"ornsson, R.~L.~\TH.~J\'onsson, and S.~I.~J\'onsson.
+Expediting self-play learning in AlphaZero-style game-playing agents.
+In \emph{ECAI 2023} (Frontiers in Artificial Intelligence and Applications), IOS Press, doi:10.3233/FAIA230279, 2023.
+
+\bibitem{west2020}
+J.~West, F.~Maire, C.~Browne, and S.~Denman.
+Improved reinforcement learning with curriculum.
+\emph{Expert Systems with Applications} 158, 113515, doi:10.1016/j.eswa.2020.113515, 2020. (Preprint: \emph{arXiv:1903.12328}.)
+
+\bibitem{joshi2025}
+A.~Joshi.
+Search-contempt: a hybrid MCTS algorithm for training AlphaZero-like engines with better computational efficiency.
+\emph{arXiv preprint arXiv:2504.07757}, 2025.
+
+\bibitem{kirkpatrick2017}
+J.~Kirkpatrick et al.
+Overcoming catastrophic forgetting in neural networks.
+\emph{Proceedings of the National Academy of Sciences (PNAS)}, 2017.
+
+\bibitem{sutton2018}
+R.~S.~Sutton and A.~G.~Barto.
+\emph{Reinforcement Learning: An Introduction} (2nd ed.).
+MIT Press, 2018.
+
+\bibitem{bengio2009}
+Y.~Bengio, J.~Louradour, R.~Collobert, and J.~Weston.
+Curriculum learning.
+In \emph{Proceedings of the International Conference on Machine Learning (ICML)}, 2009.
+
+\bibitem{florensa2017}
+C.~Florensa, D.~Held, M.~Wulfmeier, M.~Zhang, and P.~Abbeel.
+Reverse curriculum generation for reinforcement learning.
+\emph{arXiv preprint arXiv:1707.05300}, 2017.
 \end{thebibliography}
 
 \end{document}

@@ -35,10 +35,6 @@ AlphaZero learned chess from scratch with ~5,000 TPUs and ~44 million self-play 
 
 Every finding below is documented with exact logs, raw evaluation JSONs, and plots in **[`paper/main.pdf`](paper/main.pdf)**.
 
-<p align="center">
-  <img src="paper/figures/04_practice_vs_normal_threefold.png" width="88%" alt="Run #1 vs Run #2: repetition penalty eliminated endgame loops while leaving 32-piece openings at 99.5% threefold." />
-</p>
-
 | Finding | Evidence | Paper |
 | --- | --- | --- |
 | **STM perspective fixes color skew** | Switching to 180°-flipped `13×8×8` side-to-move planes balanced outcomes (`35.5%` W / `38.7%` B / `25.8%` D) vs. `42.0%` vs. `23.8%` skew under absolute planes. | Sec. 2.1 |
